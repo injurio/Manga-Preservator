@@ -1,0 +1,107 @@
+{
+  "name": "manga-preservator",
+  "productName": "MangaPreservator",
+  "version": "0.1.0",
+  "description": "Clean, translate and typeset scanned manga pages, with human-confirmed translations.",
+  "main": "./out/main/index.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "dist": "electron-vite build && electron-builder",
+    "dist:win": "electron-vite build && electron-builder --win",
+    "dist:mac": "electron-vite build && electron-builder --mac",
+    "dist:linux": "electron-vite build && electron-builder --linux"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.8.0",
+    "jszip": "^3.10.2",
+    "onnxruntime-node": "^1.31.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.3.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.72.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "zustand": "^5.1.0"
+  },
+  "author": "MangaPreservator contributors",
+  "build": {
+    "appId": "org.mangapreservator.app",
+    "productName": "MangaPreservator",
+    "copyright": "MangaPreservator contributors",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/onnxruntime-node/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/darwin/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.graphics-design",
+      "icon": "build/icon.png",
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/**"
+      ]
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Graphics",
+      "icon": "build/icon.png",
+      "files": [
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/**"
+      ]
+    }
+  }
+}

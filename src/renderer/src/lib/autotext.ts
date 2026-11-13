@@ -1,0 +1,285 @@
+import type { Block, ModelId, Rect } from '../../../shared/types'
+import { get, set, toast } from '../store'
+import { engine, preparePage } from './engine'
+import { detectText, ocrTensor, overlapFraction, padRect, type DetectedRegion } from './detect'
+import { inpaintMask, textMaskFor } from './inpaint'
+import { commitBlocks, commitClean, defaultStyle, newBlockId, openPage, setProject } from './session'
+
+/** Text masks of pages detected this session, so cleaning doesn't need to re-run the detector. */
+const masks = new Map<string, HTMLCanvasElement>()
+
+let running = false
+
+function isMissingModel(err: unknown): ModelId | null {
+  const m = /MODEL_MISSING:(\w+)/.exec(String(err))
+  return m ? (m[1] as ModelId) : null
+}
+
+export async function ensureModels(ids: ModelId[]): Promise<boolean> {
+  const status = await window.api.modelStatus()
+  const missing = status.filter((s) => ids.includes(s.id) && !s.installed)
+  if (!missing.length) return true
+  set({ dialog: 'models' })
+  toast(`Download the ${missing.map((m) => m.label).join(' and ')} model first. It's a one-time download.`)
+  return false
+}
+
+function startJob(label: string, total: number): void {
+  set({ job: { label, done: 0, total } })
+}
+const jobCancelled = (): boolean => !!get().job?.cancelled
+function stepJob(done: number, label?: string): void {
+  const job = get().job
+  if (job) set({ job: { ...job, done, label: label ?? job.label } })
+}
+export function cancelJob(): void {
+  const job = get().job
+  if (job) set({ job: { ...job, cancelled: true, label: 'Stopping…' } })
+}
+
+function regionToBlock(r: DetectedRegion): Block {
+  return {
+    id: newBlockId(),
+    kind: r.inBubble ? 'bubble' : 'caption',
+    ...r.box,
+    textRect: r.text,
+    source: '',
+    translation: '',
+    status: 'untranslated',
+    note: '',
+    style: defaultStyle()
+  }
+}
+
+/** Drop detections that duplicate boxes the user already has. */
+function newRegions(regions: DetectedRegion[], existing: Block[]): DetectedRegion[] {
+  return regions.filter((r) => !existing.some((b) => overlapFraction(r.text, b.textRect ?? b) > 0.5))
+}
+
+async function readText(source: CanvasImageSource, r: Rect, w: number, h: number): Promise<string> {
+  return window.api.ocr(ocrTensor(source, padRect(r, 4, w, h)))
+}
+
+async function guarded(fn: () => Promise<void>): Promise<void> {
+  if (running) {
+    toast('Already working. Wait for the current task to finish.')
+    return
+  }
+  running = true
+  try {
+    await fn()
+  } catch (err) {
+    const missing = isMissingModel(err)
+    if (missing) {
+      set({ dialog: 'models' })
+      toast('A required AI model is missing. Download it to continue.', { kind: 'error' })
+    } else toast('AI task failed: ' + String(err), { kind: 'error' })
+  } finally {
+    running = false
+    set({ job: null })
+  }
+}
+
+// ---------- current page ----------
+export function detectCurrentPage(): Promise<void> {
+  return guarded(async () => {
+    const { project, pageId, settings } = get()
+    if (!project || !pageId || !engine.ready || !engine.base) return
+    const needs: ModelId[] = settings.autoOcr ? ['detector', 'ocr'] : ['detector']
+    if (!(await ensureModels(needs))) return
+
+    startJob('Finding text…', 1)
+    const res = await detectText(engine.base, project.readingDirection ?? 'rtl')
+    masks.set(pageId, res.mask)
+    if (get().pageId !== pageId) return
+    const fresh = newRegions(res.regions, get().blocks)
+    if (!fresh.length) {
+      toast(res.regions.length ? 'No new text found. Every detected area already has a box.' : 'No text found on this page.')
+      return
+    }
+    const added = fresh.map(regionToBlock)
+    commitBlocks([...get().blocks, ...added])
+    toast(`Found ${added.length} text area${added.length === 1 ? '' : 's'}`, { kind: 'success' })
+
+    if (settings.autoOcr) await ocrBlocks(added.map((b) => b.id), pageId)
+    if (settings.autoClean && get().pageId === pageId) await cleanBlocks(added.map((b) => b.id), {})
+  })
+}
+
+async function ocrBlocks(ids: string[], pageId: string): Promise<void> {
+  const runKey = 'run:ocr:' + Date.now()
+  startJob('Reading Japanese text…', ids.length)
+  for (let i = 0; i < ids.length; i++) {
+    if (jobCancelled() || get().pageId !== pageId) break
+    const b = get().blocks.find((x) => x.id === ids[i])
+    if (b && engine.base) {
+      const text = await readText(engine.base, b.textRect ?? b, engine.width, engine.height)
+      if (get().pageId !== pageId) break
+      commitBlocks(
+        get().blocks.map((x) => (x.id === b.id ? { ...x, source: text } : x)),
+        { key: runKey }
+      )
+    }
+    stepJob(i + 1)
+  }
+}
+
+export function ocrBlock(id: string): Promise<void> {
+  return guarded(async () => {
+    if (!(await ensureModels(['ocr']))) return
+    const pageId = get().pageId
+    if (!pageId) return
+    await ocrBlocks([id], pageId)
+  })
+}
+
+// ---------- cleaning ----------
+async function maskFor(pageId: string): Promise<HTMLCanvasElement | null> {
+  const cached = masks.get(pageId)
+  if (cached) return cached
+  if (!engine.base || !(await ensureModels(['detector']))) return null
+  startJob('Finding text pixels…', 1)
+  const res = await detectText(engine.base, get().project?.readingDirection ?? 'rtl')
+  masks.set(pageId, res.mask)
+  return res.mask
+}
+
+const inpaintInstalled = async (): Promise<boolean> =>
+  !!(await window.api.modelStatus()).find((m) => m.id === 'inpaint')?.installed
+
+/**
+ * Plain backgrounds get a quick flat fill from the text mask; text over artwork (or everything, with `ai`)
+ * is redrawn by the inpainting model when it's installed.
+ */
+async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean }): Promise<void> {
+  const pageId = get().pageId
+  const mask = pageId ? masks.get(pageId) : undefined
+  if (!mask || !pageId) return
+  let flat = 0
+  const busy: Block[] = []
+  const blocks = get().blocks
+  for (const id of ids) {
+    const b = blocks.find((x) => x.id === id)
+    if (!b) continue
+    if (opts.ai) {
+      busy.push(b)
+      continue
+    }
+    const res = engine.paintTextMask(mask, b.textRect ?? b, { force: opts.force })
+    if (res.ok) {
+      commitClean(res.patch)
+      flat++
+    } else busy.push(b)
+  }
+  let redrawn = 0
+  if (busy.length) {
+    if (await inpaintInstalled()) {
+      startJob(`Redrawing the artwork behind ${busy.length} box${busy.length === 1 ? '' : 'es'}…`, 1)
+      const patch = await inpaintMask(
+        textMaskFor(mask, busy.map((b) => b.textRect ?? b)),
+        (done, total) => stepJob(done / Math.max(1, total)),
+        () => get().pageId === pageId
+      )
+      commitClean(patch)
+      if (patch) redrawn = busy.length
+    } else {
+      const nums = busy.map((b) => blocks.indexOf(b) + 1).join(', ')
+      toast(`Skipped box ${nums}: the text is over artwork. Get the AI redraw model, or use Clone.`, {
+        ms: 9000,
+        action: { label: 'Get model', run: () => set({ dialog: 'models' }) }
+      })
+    }
+  }
+  const parts = [flat && `cleaned ${flat}`, redrawn && `redrew ${redrawn} with AI`].filter(Boolean)
+  if (parts.length) toast(`Text removed: ${parts.join(', ')} box${flat + redrawn === 1 ? '' : 'es'}`, { kind: 'success' })
+}
+
+/** Remove the original lettering from the given boxes (default: all boxes on the page). */
+export function cleanText(ids?: string[], force = false, ai = false): Promise<void> {
+  return guarded(async () => {
+    const pageId = get().pageId
+    if (!pageId) return
+    if (!(await maskFor(pageId))) return
+    const target = ids ?? get().blocks.map((b) => b.id)
+    if (!target.length) {
+      toast('No boxes to clean. Detect text first.')
+      return
+    }
+    await cleanBlocks(target, { force, ai })
+  })
+}
+
+/** Run any AI task with the shared busy guard, progress bar and missing-model handling. */
+export const runGuarded = guarded
+export { startJob, stepJob }
+
+// ---------- whole project ----------
+export function detectAllPages(): Promise<void> {
+  return guarded(async () => {
+    const { project, settings } = get()
+    if (!project) return
+    const needs: ModelId[] = settings.autoOcr ? ['detector', 'ocr'] : ['detector']
+    if (!(await ensureModels(needs))) return
+    const dir = project.readingDirection ?? 'rtl'
+    const currentId = get().pageId
+    // Only pages that have no boxes yet, so finished work is never touched.
+    const todo: string[] = []
+    for (const p of project.pages) {
+      if (p.id === currentId) {
+        if (get().blocks.length === 0) todo.push(p.id)
+      } else if ((await window.api.readPageData(project.id, p.id)).blocks.length === 0) todo.push(p.id)
+    }
+    if (!todo.length) {
+      toast('Every page already has text boxes. Use "Detect page" on a page to add missed ones.')
+      return
+    }
+    startJob(`Detecting text on ${todo.length} page(s)…`, todo.length)
+    let total = 0
+    let current = false
+    for (let i = 0; i < todo.length; i++) {
+      if (jobCancelled()) break
+      const pid = todo[i]
+      if (pid === get().pageId) {
+        current = true
+        stepJob(i + 1)
+        continue
+      }
+      stepJob(i, `Page ${project.pages.findIndex((p) => p.id === pid) + 1}: finding text…`)
+      const prep = await preparePage(project.id, pid)
+      const c = document.createElement('canvas')
+      c.width = prep.image.width
+      c.height = prep.image.height
+      c.getContext('2d')!.drawImage(prep.image, 0, 0)
+      prep.image.close()
+      prep.clean?.close()
+      const res = await detectText(c, dir)
+      masks.set(pid, res.mask)
+      const blocks = res.regions.map(regionToBlock)
+      if (settings.autoOcr) {
+        for (let j = 0; j < blocks.length; j++) {
+          if (jobCancelled()) break
+          stepJob(i, `Page ${project.pages.findIndex((p) => p.id === pid) + 1}: reading box ${j + 1}/${blocks.length}…`)
+          blocks[j].source = await readText(c, blocks[j].textRect!, c.width, c.height)
+        }
+      }
+      if (blocks.length) {
+        await window.api.writePageData(project.id, pid, { ...prep.data, blocks })
+        setProject(await window.api.setPageFlags(project.id, pid, { edited: true }))
+      }
+      total += blocks.length
+      c.width = c.height = 0
+      stepJob(i + 1)
+    }
+    toast(`Added ${total} text box${total === 1 ? '' : 'es'} across ${todo.length - (current ? 1 : 0)} page(s)`, { kind: 'success' })
+    if (current && !jobCancelled()) {
+      running = false
+      await detectCurrentPage()
+    }
+  })
+}
+
+/** Refresh the page shown if a batch wrote to it from outside the editor. */
+export async function reloadCurrentPage(): Promise<void> {
+  const id = get().pageId
+  if (id) await openPage(id)
+}

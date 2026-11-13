@@ -1,0 +1,323 @@
+import { useEffect, useState } from 'react'
+import { BookA, CheckCircle2, KeyRound, Plus, Trash2, X } from 'lucide-react'
+import type { GlossaryEntry, TranslatorStatus } from '../../../shared/types'
+import { set, toast, updateSettings, useStore } from '../store'
+import { setProject } from '../lib/session'
+
+const CLAUDE_MODELS: { id: string; label: string }[] = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (best quality)' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (faster, cheaper)' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (cheapest)' }
+]
+
+export function TranslationDialog() {
+  const tab = useStore((s) => s.translationTab)
+  const close = (): void => set({ dialog: null, glossaryDraft: null })
+  return (
+    <div className="modal-backdrop" onPointerDown={close}>
+      <div className="modal wide" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="Translation">
+        <div className="modal-head">
+          <h2>
+            <BookA size={18} /> Translation
+          </h2>
+          <button className="icon-btn" onClick={close}>
+            <X size={18} />
+          </button>
+        </div>
+        <div className="segmented tabs">
+          {(
+            [
+              ['translators', 'Translators'],
+              ['glossary', 'Glossary'],
+              ['style', 'Style guide']
+            ] as const
+          ).map(([id, label]) => (
+            <button key={id} className={tab === id ? 'active' : ''} onClick={() => set({ translationTab: id })}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === 'translators' && <TranslatorsTab />}
+        {tab === 'glossary' && <GlossaryTab />}
+        {tab === 'style' && <StyleTab />}
+      </div>
+    </div>
+  )
+}
+
+function KeyField({ name, label, has, onChange }: { name: 'anthropic' | 'deepl'; label: string; has: boolean; onChange: (s: TranslatorStatus) => void }) {
+  const [value, setValue] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const save = async (): Promise<void> => {
+    onChange(await window.api.setApiKey(name, value))
+    setValue('')
+    setMsg('Saved (encrypted on this PC).')
+  }
+  const test = async (): Promise<void> => {
+    setMsg('Testing…')
+    try {
+      setMsg(await window.api.testTranslator(name === 'anthropic' ? 'claude' : 'deepl'))
+    } catch (e) {
+      setMsg(String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, ''))
+    }
+  }
+  return (
+    <div className="col">
+      <div className="row">
+        <KeyRound size={15} className="muted" />
+        {has ? (
+          <>
+            <span className="ok small row">
+              <CheckCircle2 size={14} /> {label} key saved
+            </span>
+            <span className="grow" />
+            <button className="btn small" onClick={() => void test()}>
+              Test
+            </button>
+            <button
+              className="btn small danger"
+              onClick={async () => {
+                onChange(await window.api.setApiKey(name, null))
+                setMsg('Key removed.')
+              }}
+            >
+              Remove
+            </button>
+          </>
+        ) : (
+          <>
+            <input
+              className="input grow"
+              type="password"
+              autoComplete="off"
+              placeholder={`Paste your ${label} API key`}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && value.trim() && void save()}
+            />
+            <button className="btn small primary" disabled={!value.trim()} onClick={() => void save()}>
+              Save
+            </button>
+          </>
+        )}
+      </div>
+      {msg && <span className="muted small">{msg}</span>}
+    </div>
+  )
+}
+
+function TranslatorsTab() {
+  const settings = useStore((s) => s.settings)
+  const [st, setSt] = useState<TranslatorStatus | null>(null)
+  useEffect(() => {
+    void window.api.translatorStatus().then(setSt)
+  }, [])
+  if (!st) return null
+  const toggle = (k: keyof typeof settings.translators): void =>
+    updateSettings({ translators: { ...settings.translators, [k]: !settings.translators[k] } })
+
+  return (
+    <div className="col gap">
+      <p className="muted small">
+        Suggestions are only hints. Nothing is used until you pick or write the English and confirm it. Lines you confirm are saved to your
+        translation memory and suggested again when the same Japanese comes back.
+      </p>
+
+      <div className="provider">
+        <label className="row">
+          <input type="checkbox" checked={settings.translators.claude} onChange={() => toggle('claude')} />
+          <strong>Claude</strong>
+          <span className="muted small">Best quality. Sees the whole page and your glossary, and gives a natural and a literal version.</span>
+        </label>
+        <KeyField name="anthropic" label="Anthropic" has={st.claudeKey} onChange={setSt} />
+        <div className="row wrap">
+          <select
+            className="input small"
+            value={settings.claudeModel}
+            onChange={(e) => {
+              updateSettings({ claudeModel: e.target.value })
+              void window.api.setClaudeModel(e.target.value)
+            }}
+          >
+            {CLAUDE_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <label className="opt">
+            <input type="checkbox" checked={settings.sendPageImage} onChange={(e) => updateSettings({ sendPageImage: e.target.checked })} /> Send the
+            page image so Claude can see who is speaking
+          </label>
+        </div>
+        <span className="muted small">
+          Uses your own key from console.anthropic.com (pay per use). Page text, and the image if enabled, are sent to Anthropic.
+        </span>
+      </div>
+
+      <div className="provider">
+        <label className="row">
+          <input type="checkbox" checked={settings.translators.deepl} onChange={() => toggle('deepl')} />
+          <strong>DeepL</strong>
+          <span className="muted small">Good sentence-level machine translation. The free plan covers 500,000 characters a month.</span>
+        </label>
+        <KeyField name="deepl" label="DeepL" has={st.deeplKey} onChange={setSt} />
+      </div>
+
+      <div className="provider">
+        <label className="row">
+          <input type="checkbox" checked={settings.translators.offline} onChange={() => toggle('offline')} />
+          <strong>Offline model</strong>
+          <span className="muted small">Free and private, no internet needed. Rough quality: use it to get the gist.</span>
+        </label>
+        <div className="row">
+          {st.offlineInstalled ? (
+            <span className="ok small row">
+              <CheckCircle2 size={14} /> Installed
+            </span>
+          ) : (
+            <button className="btn small" onClick={() => set({ dialog: 'models' })}>
+              Download (≈114 MB)…
+            </button>
+          )}
+        </div>
+      </div>
+
+      <label className="opt">
+        <input type="checkbox" checked={settings.prefillFirst} onChange={(e) => updateSettings({ prefillFirst: e.target.checked })} /> Pre-fill empty
+        English fields with the first suggestion (still needs your confirmation)
+      </label>
+    </div>
+  )
+}
+
+const newId = (): string => Math.random().toString(36).slice(2, 10)
+
+function GlossaryTab() {
+  const project = useStore((s) => s.project)
+  const draft = useStore((s) => s.glossaryDraft)
+  const [rows, setRows] = useState<GlossaryEntry[]>(() => project?.glossary ?? [])
+  const [dirty, setDirty] = useState(false)
+
+  useEffect(() => {
+    if (draft) {
+      setRows((r) => [...r, { id: newId(), source: draft, target: '' }])
+      setDirty(true)
+      set({ glossaryDraft: null })
+    }
+  }, [draft])
+
+  if (!project) return <p className="muted">Open a project to edit its glossary.</p>
+  const update = (id: string, patch: Partial<GlossaryEntry>): void => {
+    setRows(rows.map((r) => (r.id === id ? { ...r, ...patch } : r)))
+    setDirty(true)
+  }
+  const save = async (): Promise<void> => {
+    const clean = rows.filter((r) => r.source.trim() && r.target.trim()).map((r) => ({ ...r, source: r.source.trim(), target: r.target.trim() }))
+    setProject(await window.api.setTranslation(project.id, { glossary: clean }))
+    setRows(clean)
+    setDirty(false)
+    toast('Glossary saved', { kind: 'success' })
+  }
+
+  return (
+    <div className="col gap">
+      <p className="muted small">
+        Names, places, attacks and recurring terms. Claude always follows the glossary, and boxes whose English doesn't use the agreed term get a
+        warning.
+      </p>
+      <div className="glossary">
+        <div className="glossary-row head">
+          <span>Japanese</span>
+          <span>English</span>
+          <span>Note</span>
+          <span />
+        </div>
+        {rows.map((r) => (
+          <div key={r.id} className="glossary-row">
+            <input className="input jp" value={r.source} placeholder="例: 山田先生" onChange={(e) => update(r.id, { source: e.target.value })} />
+            <input className="input" value={r.target} placeholder="English" onChange={(e) => update(r.id, { target: e.target.value })} autoFocus={!r.target} />
+            <input className="input" value={r.note ?? ''} placeholder="optional" onChange={(e) => update(r.id, { note: e.target.value })} />
+            <button
+              className="icon-btn danger"
+              title="Remove"
+              onClick={() => {
+                setRows(rows.filter((x) => x.id !== r.id))
+                setDirty(true)
+              }}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="row">
+        <button
+          className="btn small"
+          onClick={() => {
+            setRows([...rows, { id: newId(), source: '', target: '' }])
+            setDirty(true)
+          }}
+        >
+          <Plus size={14} /> Add term
+        </button>
+        <span className="grow" />
+        <button className="btn primary" disabled={!dirty} onClick={() => void save()}>
+          Save glossary
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function StyleTab() {
+  const project = useStore((s) => s.project)
+  const [guide, setGuide] = useState(project?.guide ?? '')
+  if (!project) return <p className="muted">Open a project to edit its style guide.</p>
+  return (
+    <div className="col gap">
+      <div className="form-grid">
+        <span>Honorifics</span>
+        <div className="segmented">
+          <button
+            className={(project.honorifics ?? 'keep') === 'keep' ? 'active' : ''}
+            onClick={async () => setProject(await window.api.setTranslation(project.id, { honorifics: 'keep' }))}
+          >
+            Keep (-san, -kun, -senpai)
+          </button>
+          <button
+            className={project.honorifics === 'drop' ? 'active' : ''}
+            onClick={async () => setProject(await window.api.setTranslation(project.id, { honorifics: 'drop' }))}
+          >
+            Localize
+          </button>
+        </div>
+      </div>
+      <label className="field">
+        <span>Notes for the AI translator</span>
+        <textarea
+          className="input"
+          rows={9}
+          value={guide}
+          placeholder={
+            'Who the characters are and how they talk, e.g.\n- Kenta: rough, short sentences, calls himself "ore"\n- Hana: polite, a little old-fashioned\nSetting: 1980s rural Japan, keep food names in Japanese.'
+          }
+          onChange={(e) => setGuide(e.target.value)}
+        />
+      </label>
+      <div className="row">
+        <span className="grow" />
+        <button
+          className="btn primary"
+          disabled={guide === (project.guide ?? '')}
+          onClick={async () => {
+            setProject(await window.api.setTranslation(project.id, { guide }))
+            toast('Style guide saved', { kind: 'success' })
+          }}
+        >
+          Save
+        </button>
+      </div>
+    </div>
+  )
+}

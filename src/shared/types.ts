@@ -1,0 +1,191 @@
+export type BlockKind = 'bubble' | 'caption' | 'sfx'
+export type BlockStatus = 'untranslated' | 'suggested' | 'confirmed'
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export type TextAlign = 'left' | 'center' | 'right'
+
+export interface TextStyle {
+  fontFamily: string
+  /** Max font size in image pixels (auto-fit shrinks below this). */
+  fontSize: number
+  autoFit: boolean
+  color: string
+  strokeColor: string
+  strokeWidth: number
+  bold: boolean
+  italic: boolean
+  uppercase: boolean
+  align: TextAlign
+  lineHeight: number
+  rotation: number
+  padding: number
+  /** Extra space between letters, px (SFX). */
+  letterSpacing?: number
+  /** Horizontal slant in degrees (SFX). */
+  skew?: number
+  /** Second, outer outline (classic SFX look). */
+  outline2Color?: string
+  outline2Width?: number
+}
+
+/** A text region on a page: where the original text is and what the English text should be. */
+export interface Block {
+  id: string
+  kind: BlockKind
+  x: number
+  y: number
+  w: number
+  h: number
+  source: string
+  translation: string
+  status: BlockStatus
+  note: string
+  style: TextStyle
+  /** Tight box around the original lettering (from the detector), used for OCR and cleaning. */
+  textRect?: Rect
+  /** Machine / memory suggestions. Never printed; the user picks, edits and confirms. */
+  candidates?: Candidate[]
+}
+
+export interface PageMeta {
+  id: string
+  file: string
+  /** Set once the page has been restored; the untouched scan is kept in pages/originals/. */
+  restored?: boolean
+  originalFile?: string
+  originalName: string
+  done: boolean
+  edited: boolean
+}
+
+export interface Project {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  pages: PageMeta[]
+  defaultStyle?: TextStyle
+  /** Reading order used to number detected boxes. Manga: rtl. Manhwa / western: ltr. */
+  readingDirection?: 'rtl' | 'ltr'
+  glossary?: GlossaryEntry[]
+  /** Free-text instructions for the AI translator: tone, characters, honorific policy. */
+  guide?: string
+  honorifics?: 'keep' | 'drop'
+}
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  pageCount: number
+  doneCount: number
+  coverPageId?: string
+  updatedAt: number
+}
+
+export interface PageData {
+  blocks: Block[]
+}
+
+export interface FontInfo {
+  family: string
+  file: string
+}
+
+export interface ImportResult {
+  added: number
+  skipped: string[]
+  /** PDFs waiting to be rendered by the UI (tokens for window.api.readPdf). */
+  pdfs: { token: string; name: string }[]
+  /** Newly imported pages that look like webtoon strips (much taller than wide). */
+  tall: string[]
+}
+
+export const DEFAULT_STYLE: TextStyle = {
+  fontFamily: 'Comic Sans MS',
+  fontSize: 32,
+  autoFit: true,
+  color: '#000000',
+  strokeColor: '#ffffff',
+  strokeWidth: 0,
+  bold: false,
+  italic: false,
+  uppercase: true,
+  align: 'center',
+  lineHeight: 1.15,
+  rotation: 0,
+  padding: 4
+}
+
+export type ModelId = 'detector' | 'ocr' | 'translator' | 'inpaint' | 'restore'
+
+export interface ModelStatus {
+  id: ModelId
+  label: string
+  description: string
+  license: string
+  sizeBytes: number
+  installed: boolean
+}
+
+export type Accelerator = 'cpu' | 'gpu'
+
+export interface DetectOutput {
+  /** YOLO rows [cx, cy, w, h, obj, cls0, cls1] in 1024x1024 input space. */
+  blk: Float32Array
+  /** Text-pixel probability 0..255, 1024x1024. */
+  seg: Uint8Array
+}
+
+export type CandidateSource = 'claude' | 'claude-literal' | 'deepl' | 'offline' | 'memory'
+
+export interface Candidate {
+  source: CandidateSource
+  text: string
+  note?: string
+  /** 0..1 similarity for fuzzy translation-memory matches. */
+  score?: number
+}
+
+export interface GlossaryEntry {
+  id: string
+  source: string
+  target: string
+  note?: string
+}
+
+export type Provider = 'claude' | 'deepl' | 'offline'
+
+export interface TranslateItem {
+  id: string
+  /** 1-based reading-order number, also drawn on the page image sent to Claude. */
+  n: number
+  kind: BlockKind
+  source: string
+}
+
+export interface TranslateRequest {
+  projectId: string
+  providers: Provider[]
+  items: TranslateItem[]
+  /** Confirmed lines from the previous page, oldest first, for continuity. */
+  previous: { source: string; translation: string }[]
+  /** JPEG of the page with numbered boxes (base64, no prefix); only sent to Claude when enabled. */
+  pageImage?: string
+}
+
+export interface TranslateResponse {
+  candidates: Record<string, Candidate[]>
+  errors: string[]
+}
+
+export interface TranslatorStatus {
+  claudeKey: boolean
+  deeplKey: boolean
+  claudeModel: string
+  offlineInstalled: boolean
+}

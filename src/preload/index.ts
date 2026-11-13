@@ -1,0 +1,93 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
+
+const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
+
+type ImportResponse = { project: Project; result: ImportResult }
+
+const api = {
+  listProjects: () => invoke<ProjectSummary[]>('projects:list'),
+  createProject: (name: string) => invoke<Project>('projects:create', name),
+  openProject: (id: string) => invoke<Project>('projects:open', id),
+  closeProject: () => invoke<void>('projects:close'),
+  renameProject: (id: string, name: string) => invoke<Project>('projects:rename', id, name),
+  deleteProject: (id: string) => invoke<void>('projects:delete', id),
+  setDefaultStyle: (id: string, style: TextStyle) => invoke<Project>('projects:setDefaultStyle', id, style),
+
+  setReadingDirection: (id: string, dir: 'rtl' | 'ltr') => invoke<Project>('projects:setReadingDirection', id, dir),
+
+  importPaths: (id: string, paths: string[]) => invoke<ImportResponse>('pages:import', id, paths),
+  importDialog: (id: string, mode: 'files' | 'folder') => invoke<ImportResponse | null>('pages:importDialog', id, mode),
+  deletePages: (id: string, pageIds: string[]) => invoke<Project>('pages:delete', id, pageIds),
+  reorderPages: (id: string, order: string[]) => invoke<Project>('pages:reorder', id, order),
+  setPageFlags: (id: string, pageId: string, flags: { done?: boolean; edited?: boolean }) =>
+    invoke<Project>('pages:setFlags', id, pageId, flags),
+
+  readPageImage: (id: string, pageId: string) => invoke<Uint8Array>('page:readImage', id, pageId),
+  readPageData: (id: string, pageId: string) => invoke<PageData>('page:readData', id, pageId),
+  writePageData: (id: string, pageId: string, data: PageData) => invoke<void>('page:writeData', id, pageId, data),
+  readPageClean: (id: string, pageId: string) => invoke<Uint8Array | null>('page:readClean', id, pageId),
+  writePageClean: (id: string, pageId: string, png: Uint8Array) => invoke<void>('page:writeClean', id, pageId, png),
+
+  listFonts: () => invoke<FontInfo[]>('fonts:list'),
+  addFonts: () => invoke<FontInfo[]>('fonts:add'),
+  readFont: (file: string) => invoke<Uint8Array>('fonts:read', file),
+
+  exportBegin: (id: string) => invoke<string>('export:begin', id),
+  exportWrite: (id: string, dir: string, name: string, data: Uint8Array) => invoke<void>('export:write', id, dir, name, data),
+  exportCbz: (id: string, dir: string) => invoke<string>('export:cbz', id, dir),
+
+  showItem: (path: string) => invoke<void>('shell:showItem', path),
+  openInbox: (id: string) => invoke<void>('shell:openInbox', id),
+  openProjectFolder: (id: string) => invoke<void>('shell:openProjectFolder', id),
+
+  modelStatus: () => invoke<ModelStatus[]>('models:status'),
+  downloadModel: (id: ModelId) => invoke<ModelStatus[]>('models:download', id),
+  cancelModelDownload: (id: ModelId) => invoke<void>('models:cancel', id),
+  setAccelerator: (a: Accelerator) => invoke<void>('ai:setAccelerator', a),
+  detect: (image: Float32Array) => invoke<DetectOutput>('ai:detect', image),
+  ocr: (pixels: Float32Array) => invoke<string>('ai:ocr', pixels),
+  inpaint: (image: Float32Array, mask: Float32Array) => invoke<Float32Array>('ai:inpaint', image, mask),
+  warmInpaint: () => invoke<boolean>('ai:warmInpaint'),
+  onModelProgress(cb: (p: { id: ModelId; done: number; total: number }) => void): () => void {
+    const handler = (_e: unknown, p: { id: ModelId; done: number; total: number }): void => cb(p)
+    ipcRenderer.on('models:progress', handler)
+    return () => ipcRenderer.removeListener('models:progress', handler)
+  },
+
+  setTranslation: (id: string, patch: { glossary?: GlossaryEntry[]; guide?: string; honorifics?: 'keep' | 'drop' }) =>
+    invoke<Project>('projects:setTranslation', id, patch),
+  translatorStatus: () => invoke<TranslatorStatus>('translate:status'),
+  setApiKey: (name: 'anthropic' | 'deepl', key: string | null) => invoke<TranslatorStatus>('translate:setKey', name, key),
+  setClaudeModel: (m: string) => invoke<void>('translate:setModel', m),
+  testTranslator: (p: 'claude' | 'deepl') => invoke<string>('translate:test', p),
+  translatePage: (req: TranslateRequest) => invoke<TranslateResponse>('translate:page', req),
+  addToMemory: (projectId: string, pairs: { source: string; translation: string }[]) => invoke<void>('tm:add', projectId, pairs),
+
+  restoreTile: (tile: Float32Array, h: number, w: number, upscale: boolean) => invoke<Float32Array>('ai:restoreTile', tile, h, w, upscale),
+  readPdf: (token: string) => invoke<Uint8Array>('pdf:read', token),
+  releasePdf: (token: string) => invoke<void>('pdf:release', token),
+  importBuffers: (id: string, items: { name: string; data: Uint8Array }[]) => invoke<Project>('pages:importBuffers', id, items),
+  splitPage: (id: string, pageId: string) => invoke<{ project: Project; pieces: number }>('pages:split', id, pageId),
+  replacePageImage: (id: string, pageId: string, png: Uint8Array) => invoke<Project>('pages:replaceImage', id, pageId, png),
+  revertPageImage: (id: string, pageId: string) => invoke<Project>('pages:revertImage', id, pageId),
+  writeThumb: (id: string, pageId: string, jpg: Uint8Array) => invoke<void>('pages:writeThumb', id, pageId, jpg),
+
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+
+  onInboxImported(cb: (e: ImportResponse) => void): () => void {
+    const handler = (_e: unknown, payload: ImportResponse): void => cb(payload)
+    ipcRenderer.on('inbox:imported', handler)
+    return () => ipcRenderer.removeListener('inbox:imported', handler)
+  },
+  onFlushRequest(cb: () => void): () => void {
+    const handler = (): void => cb()
+    ipcRenderer.on('app:flush', handler)
+    return () => ipcRenderer.removeListener('app:flush', handler)
+  },
+  flushDone: () => invoke<void>('app:flushDone')
+}
+
+export type Api = typeof api
+
+contextBridge.exposeInMainWorld('api', api)

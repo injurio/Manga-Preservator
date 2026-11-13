@@ -1,0 +1,120 @@
+# MangaPreservator
+
+A desktop workbench for cleaning, translating and typesetting scanned manga, so untranslated
+series don't become lost media. The machine does the tedious parts; **a human confirms every line.**
+
+Runs on Windows, macOS and Linux. No GPU, no Python needed.
+
+## Install
+
+Windows: run `MangaPreservator-Setup-<version>.exe`, or use `MangaPreservator-Portable-<version>.exe`
+(no install; runs from a USB stick). The builds are not code-signed yet, so Windows SmartScreen may
+warn the first time: choose *More info → Run anyway*.
+
+AI models are not bundled; the app downloads the ones you choose on first use (AI models button).
+
+## Build from source
+
+Requires [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+npm install
+npm run dev        # development, with hot reload
+npm run build      # production build into out/
+npm start          # run the production build
+npm run dist:win   # Windows installer + portable exe into dist/
+npm run dist:mac   # macOS .dmg (build on a Mac)
+npm run dist:linux # Linux AppImage (build on Linux)
+```
+
+## Workflow
+
+1. **Create a project** (one per chapter/volume), or drop a folder / CBZ onto the home screen.
+2. **Import pages**: *Import files*, *Folder*, drag-and-drop, or put files into the project's
+   **Inbox** folder (auto-imported every couple of seconds while the project is open).
+   Pages are sorted naturally (2 before 10). CBZ/ZIP files are unpacked and PDFs are rendered page by page.
+   Long webtoon strips are detected and can be split into pages at the gutters between panels (✂ on a page).
+   **Restore** (✦) straightens tilted scans, whitens yellowed paper, and removes JPEG noise or upscales 2×
+   with waifu2x. Do it before editing; the original scan is kept and *Revert* brings it back.
+3. **Detect text** (D, or *Detect page* / *All pages*): finds bubbles and captions, grows each box to the
+   bubble, numbers them in reading order and reads the Japanese with OCR. *Clean text* erases the lettering
+   using the detector's text mask. You can still draw boxes by hand with the Text box tool (T), e.g. for SFX.
+4. **Clean**: the Bubble cleaner (W) wipes a bubble's lettering in one click. Fill (G), Brush (B),
+   Restore (E) and Clone (S, Alt+click for the source) handle the rest. The **AI redraw** brush (R)
+   repaints whatever you paint over (sound effects, text on artwork, watermarks) from its surroundings;
+   *Clean text* uses it automatically for boxes over artwork. Hold `\` to compare with the original.
+5. **Translate**: *Suggest* (L) asks your translators for every unconfirmed box. Each box shows the
+   suggestions (memory, Claude natural + literal, DeepL, offline); click *Use*, edit, then Ctrl+Enter to
+   confirm. Nothing counts until you confirm it. *Next* (N) jumps to the next unconfirmed box across pages.
+   Translator notes are kept but never printed.
+6. **Letter**: auto-fit, fonts (add your own .ttf/.otf), outline + outer outline, rotation, slant, letter
+   spacing, ALL CAPS, alignment. SFX boxes get an *SFX look* preset, or *Subtitle instead* to keep the
+   original art with a small English caption underneath.
+7. **Export** PNG / JPG / WEBP, optionally as a CBZ, a proofreading script, or joined into long vertical
+   strips for webtoon / manhwa.
+
+Autosave is always on, and undo/redo covers both text and cleaning. Press `?` for all shortcuts.
+
+## Where data lives
+
+`Documents/MangaPreservator/projects/<id>/`
+
+| Folder | Contents |
+|---|---|
+| `pages/` | imported originals (never modified) |
+| `data/` | `<page>.json` text boxes, `<page>.clean.png` cleaning layer |
+| `inbox/` | drop files here to import them (`_imported/` keeps processed archives) |
+| `export/` | exported pages and CBZ files |
+
+## AI models
+
+Downloaded once on demand (AI models button), pinned to exact versions and checked by SHA-256, then run
+locally with ONNX Runtime. Pages never leave your PC. Stored in the app data folder (`%APPDATA%/MangaPreservator/models` on Windows).
+
+| Model | Size | Purpose |
+|---|---|---|
+| comic-text-detector | 95 MB | finds text areas and masks text pixels |
+| manga-ocr (int8) | 117 MB | reads Japanese, vertical or horizontal |
+| lama-manga | 207 MB | AI redraw: rebuilds artwork and screentone under text and SFX |
+| opus-mt-ja-en (int8) | 114 MB | optional offline translator |
+| waifu2x art_scan | 38 MB | scan restoration: denoise and 2× upscale |
+
+CPU by default; *GPU if available* uses DirectML on Windows (any AMD/Intel/NVIDIA GPU) with automatic CPU fallback.
+
+## Translators
+
+Set up in the Translation dialog (book icon). All are optional; suggestions are hints only.
+
+| Translator | Needs | Notes |
+|---|---|---|
+| Translation memory | nothing | every confirmed line, reused when the same Japanese returns |
+| Claude | your Anthropic API key | sees the whole page (optionally the image with numbered boxes), the glossary, your style guide and the previous page; returns a natural and a literal version plus notes on puns and references |
+| DeepL | your DeepL API key (free plan available) | sentence-level MT with page context |
+| Offline (opus-mt-ja-en) | ~114 MB download | free and private, rough quality |
+
+API keys are encrypted with the OS keychain and never leave the main process. The glossary and style
+guide (characters, tone, honorific policy) live in each project. Boxes whose English ignores a glossary
+term get a warning. Export can also write `script.txt` (Japanese, English and notes per box) for proofreaders.
+
+## Eye comfort
+
+Dark, warm **Night** (low blue light), Sepia and Light themes; on-screen page dimming and warm tint
+(never applied to exports); optional 20-20-20 break reminder; adjustable interface size.
+
+## Roadmap
+
+- [x] **Phase 1:** projects, import + Inbox, canvas editor, cleaning tools, typesetting, export
+- [x] **Phase 2:** automatic text detection, Japanese OCR, mask-based text cleaning, batch over all pages
+- [x] **Phase 3:** translation suggestions (Claude, DeepL, offline model, memory), review workflow, glossary, style guide, script export
+- [x] **Phase 4:** AI redraw (lama-manga inpainting) for text and SFX over artwork, SFX lettering styles and subtitles
+- [x] **Phase 5:** scan restoration (deskew, levels, de-yellowing, waifu2x denoise / 2× upscale), webtoon split + strip export, PDF import, thumbnails of edited pages, Windows installer
+
+## Project layout
+
+```
+src/main/       Electron main process: projects, import, Inbox watcher, thumbnails, export
+src/preload/    the safe API bridge exposed to the UI (window.api)
+src/renderer/   React UI; lib/engine.ts (canvases, tools), lib/session.ts (undo, autosave)
+src/shared/     types shared by both sides
+scripts/cdp.mjs dev helper to drive a running app (--remote-debugging-port=9222)
+```
