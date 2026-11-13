@@ -1,7 +1,7 @@
 {
   "name": "manga-preservator",
   "productName": "MangaPreservator",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Clean, translate and typeset scanned manga pages, with human-confirmed translations.",
   "main": "./out/main/index.js",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "vite": "^8.3.8",
     "zustand": "^5.1.0"
   },
-  "author": "MangaPreservator contributors",
+  "author": "injurio",
   "build": {
     "appId": "org.mangapreservator.app",
     "productName": "MangaPreservator",
@@ -103,5 +103,10 @@
         "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/**"
       ]
     }
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/injurio/Manga-Preservator.git"
+  },
+  "homepage": "https://github.com/injurio/Manga-Preservator"
 }
