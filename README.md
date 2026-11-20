@@ -39,6 +39,8 @@ npm run dist:linux # Linux AppImage (build on Linux)
 3. **Detect text** (D, or *Detect page* / *All pages*): finds bubbles and captions, grows each box to the
    bubble, numbers them in reading order and reads the Japanese with OCR. *Clean text* erases the lettering
    using the detector's text mask. You can still draw boxes by hand with the Text box tool (T), e.g. for SFX.
+   The ⌄ menu next to *All pages* has per-project options: **Speech bubbles only** (skip captions and text on
+   artwork) and **Detect every page automatically** (runs in the background, including pages imported later).
 4. **Clean**: the Bubble cleaner (W) wipes a bubble's lettering in one click. Fill (G), Brush (B),
    Restore (E) and Clone (S, Alt+click for the source) handle the rest. The **AI redraw** brush (R)
    repaints whatever you paint over (sound effects, text on artwork, watermarks) from its surroundings;
@@ -49,7 +51,9 @@ npm run dist:linux # Linux AppImage (build on Linux)
    Translator notes are kept but never printed.
 6. **Letter**: auto-fit, fonts (add your own .ttf/.otf), outline + outer outline, rotation, slant, letter
    spacing, ALL CAPS, alignment. SFX boxes get an *SFX look* preset, or *Subtitle instead* to keep the
-   original art with a small English caption underneath.
+   original art with a small English caption underneath. **Match original** reads the original SFX's slope,
+   direction and curve and arranges the English the same way (Line, Arc, Wave, Stack, Stairs); suggestions for
+   SFX boxes are kept to the number of letters that fit.
 7. **Export** PNG / JPG / WEBP, optionally as a CBZ, a proofreading script, or joined into long vertical
    strips for webtoon / manhwa.
 
@@ -83,7 +87,10 @@ CPU by default; *GPU if available* uses DirectML on Windows (any AMD/Intel/NVIDI
 
 ## Translators
 
-Set up in the Translation dialog (book icon). All are optional; suggestions are hints only.
+Set up with the **AI** button in the top bar or on the home screen: paste any key and the app recognises whether it
+is for Claude or DeepL, saves it encrypted and tests it. Any Claude model ID can be used. On offline PCs, AI
+model files can be imported from disk (AI models → *Import model files*). All translators are optional;
+suggestions are hints only.
 
 | Translator | Needs | Notes |
 |---|---|---|

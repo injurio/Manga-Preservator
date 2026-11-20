@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { createHash } from 'crypto'
 import { createReadStream, promises as fs } from 'fs'
-import { join } from 'path'
+import { basename, join } from 'path'
 import type { ModelId, ModelStatus } from '../shared/types'
 
 interface ModelFile {
@@ -175,6 +175,41 @@ function sha256(file: string): Promise<string> {
       .on('end', () => resolve(h.digest('hex')))
       .on('error', reject)
   })
+}
+
+/**
+ * Import model files the user already has (copied from another PC, downloaded by hand, from a USB stick).
+ * Files are recognised by SHA-256, so their names don't matter. Returns what was installed.
+ */
+export async function importModelFiles(paths: string[]): Promise<{ installed: string[]; unknown: string[] }> {
+  const bySha = new Map<string, ModelFile>()
+  const bySize = new Set<number>()
+  for (const m of MODELS) for (const f of m.files) {
+    bySha.set(f.sha256, f)
+    bySize.add(f.size)
+  }
+  const files: string[] = []
+  const walk = async (p: string): Promise<void> => {
+    const st = await fs.stat(p)
+    if (st.isDirectory()) for (const e of await fs.readdir(p)) await walk(join(p, e))
+    else files.push(p)
+  }
+  for (const p of paths) await walk(p).catch(() => undefined)
+  const installed: string[] = []
+  const unknown: string[] = []
+  await fs.mkdir(modelsDir(), { recursive: true })
+  for (const p of files) {
+    const size = (await fs.stat(p)).size
+    // Cheap size check first so big unrelated files are not hashed.
+    const f = bySize.has(size) ? bySha.get(await sha256(p)) : undefined
+    if (!f) {
+      unknown.push(basename(p))
+      continue
+    }
+    if (!(await fileOk(f))) await fs.copyFile(p, modelPath(f.name))
+    installed.push(f.name)
+  }
+  return { installed, unknown }
 }
 
 const active = new Map<ModelId, AbortController>()

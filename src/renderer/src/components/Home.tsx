@@ -1,7 +1,7 @@
 import type * as React from 'react'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
-import { BookOpen, FolderOpen, Keyboard, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
+import { Bot, BookOpen, FolderOpen, Keyboard, Pencil, Plus, Settings, Trash2 } from 'lucide-react'
 import { set, toast, useStore } from '../store'
 import { openProject, refreshProjects } from '../lib/session'
 import { handleImportResult } from '../lib/importing'
@@ -64,6 +64,9 @@ export function Home() {
           </div>
         </div>
         <div className="row">
+          <button className="btn" title="API keys, translators and AI models" onClick={() => set({ dialog: 'translation', translationTab: 'translators' })}>
+            <Bot size={16} /> AI setup
+          </button>
           <ThemeSwitch />
           <button className="icon-btn" title="Keyboard shortcuts" onClick={() => set({ dialog: 'shortcuts' })}>
             <Keyboard size={18} />

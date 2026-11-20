@@ -106,6 +106,72 @@ function KeyField({ name, label, has, onChange }: { name: 'anthropic' | 'deepl';
   )
 }
 
+/** Which service an API key belongs to, from its format. */
+function keyKind(k: string): 'anthropic' | 'deepl' | null {
+  const t = k.trim()
+  if (/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(t)) return 'anthropic'
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:fx)?$/i.test(t)) return 'deepl'
+  return null
+}
+
+/** Paste any key; the app works out which service it is for, saves it and tests it. */
+function QuickKey({ onChange }: { onChange: (s: TranslatorStatus) => void }) {
+  const [value, setValue] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const kind = keyKind(value)
+  const save = async (raw: string): Promise<void> => {
+    const k = keyKind(raw)
+    if (!k) {
+      setMsg("That doesn't look like an Anthropic (sk-ant-…) or DeepL key.")
+      return
+    }
+    onChange(await window.api.setApiKey(k, raw.trim()))
+    setValue('')
+    const name = k === 'anthropic' ? 'Claude' : 'DeepL'
+    setMsg(`${name} key saved. Testing…`)
+    try {
+      setMsg(`${name}: ${await window.api.testTranslator(k === 'anthropic' ? 'claude' : 'deepl')}`)
+    } catch (e) {
+      setMsg(String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, ''))
+    }
+  }
+  return (
+    <div className="quick-key">
+      <strong>Add an API key</strong>
+      <div className="row">
+        <input
+          className="input grow"
+          type="password"
+          autoComplete="off"
+          placeholder="Paste a Claude (sk-ant-…) or DeepL key here"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void save(value)}
+        />
+        <button
+          className="btn small"
+          title="Paste from clipboard and save"
+          onClick={async () => {
+            try {
+              await save(await navigator.clipboard.readText())
+            } catch {
+              setMsg('Could not read the clipboard. Paste into the box instead (Ctrl+V).')
+            }
+          }}
+        >
+          Paste
+        </button>
+        <button className="btn small primary" disabled={!kind} onClick={() => void save(value)}>
+          {kind === 'anthropic' ? 'Save Claude key' : kind === 'deepl' ? 'Save DeepL key' : 'Save'}
+        </button>
+      </div>
+      <span className="muted small">
+        {msg ?? 'Get one at console.anthropic.com (Claude, pay per use) or deepl.com/pro-api (DeepL, free plan available). Keys are encrypted on this PC.'}
+      </span>
+    </div>
+  )
+}
+
 function TranslatorsTab() {
   const settings = useStore((s) => s.settings)
   const [st, setSt] = useState<TranslatorStatus | null>(null)
@@ -118,6 +184,7 @@ function TranslatorsTab() {
 
   return (
     <div className="col gap">
+      <QuickKey onChange={setSt} />
       <p className="muted small">
         Suggestions are only hints. Nothing is used until you pick or write the English and confirm it. Lines you confirm are saved to your
         translation memory and suggested again when the same Japanese comes back.
@@ -133,8 +200,9 @@ function TranslatorsTab() {
         <div className="row wrap">
           <select
             className="input small"
-            value={settings.claudeModel}
+            value={CLAUDE_MODELS.some((m) => m.id === settings.claudeModel) ? settings.claudeModel : 'custom'}
             onChange={(e) => {
+              if (e.target.value === 'custom') return updateSettings({ claudeModel: settings.claudeModel + ' ' })
               updateSettings({ claudeModel: e.target.value })
               void window.api.setClaudeModel(e.target.value)
             }}
@@ -144,7 +212,22 @@ function TranslatorsTab() {
                 {m.label}
               </option>
             ))}
+            <option value="custom">Other model ID…</option>
           </select>
+          {!CLAUDE_MODELS.some((m) => m.id === settings.claudeModel) && (
+            <input
+              className="input small"
+              placeholder="e.g. claude-fable-5-2"
+              defaultValue={settings.claudeModel.trim()}
+              title="Any Claude model ID your key can use"
+              onBlur={(e) => {
+                const id = e.target.value.trim()
+                if (!/^claude-[a-z0-9.-]{3,60}$/.test(id)) return toast('Model IDs look like claude-opus-5-5', { kind: 'error' })
+                updateSettings({ claudeModel: id })
+                void window.api.setClaudeModel(id)
+              }}
+            />
+          )}
           <label className="opt">
             <input type="checkbox" checked={settings.sendPageImage} onChange={(e) => updateSettings({ sendPageImage: e.target.checked })} /> Send the
             page image so Claude can see who is speaking

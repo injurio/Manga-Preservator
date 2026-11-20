@@ -1174,3 +1174,88 @@ kbd {
   margin-left: auto;
   margin-right: 6px;
 }
+
+/* ---------- Update 1 ---------- */
+.menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.btn.chevron {
+  padding: 5px 5px;
+  margin-left: -4px;
+  position: relative;
+}
+.count-dot {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 10px;
+  display: grid;
+  place-items: center;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: 330px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 8px 28px var(--shadow);
+}
+.menu-title {
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 8px 8px 4px;
+}
+.menu-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.menu-item:hover {
+  background: var(--hover);
+}
+.menu-item input {
+  margin-top: 3px;
+}
+.menu-item small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.btn.ai-status.missing {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.btn.ai-status.ready {
+  color: var(--ok);
+}
+.quick-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+/* Keep the call to action readable even when the toolbar collapses to icons. */
+@media (max-width: 1750px) {
+  .topbar .btn.ai-status.missing .lbl {
+    display: inline;
+  }
+}

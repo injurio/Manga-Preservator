@@ -51,6 +51,19 @@ function regionToBlock(r: DetectedRegion): Block {
   }
 }
 
+/** Apply the project's "speech bubbles only" option. */
+function keepWanted(regions: DetectedRegion[]): DetectedRegion[] {
+  return get().project?.bubblesOnly ? regions.filter((r) => r.inBubble) : regions
+}
+
+/** The detector's text mask for a page, if it was detected this session. */
+export const textMaskOf = (pageId: string): HTMLCanvasElement | undefined => masks.get(pageId)
+
+async function markDetected(pageId: string): Promise<void> {
+  const p = get().project
+  if (p && !p.pages.find((x) => x.id === pageId)?.detected) setProject(await window.api.setPageFlags(p.id, pageId, { detected: true }))
+}
+
 /** Drop detections that duplicate boxes the user already has. */
 function newRegions(regions: DetectedRegion[], existing: Block[]): DetectedRegion[] {
   return regions.filter((r) => !existing.some((b) => overlapFraction(r.text, b.textRect ?? b) > 0.5))
@@ -92,14 +105,18 @@ export function detectCurrentPage(): Promise<void> {
     const res = await detectText(engine.base, project.readingDirection ?? 'rtl')
     masks.set(pageId, res.mask)
     if (get().pageId !== pageId) return
-    const fresh = newRegions(res.regions, get().blocks)
+    void markDetected(pageId)
+    const wanted = keepWanted(res.regions)
+    const skipped = res.regions.length - wanted.length
+    const fresh = newRegions(wanted, get().blocks)
     if (!fresh.length) {
-      toast(res.regions.length ? 'No new text found. Every detected area already has a box.' : 'No text found on this page.')
+      if (skipped && !wanted.length) return void toast(`No speech bubbles found (${skipped} other text area${skipped === 1 ? '' : 's'} skipped: "Speech bubbles only" is on).`)
+      toast(wanted.length ? 'No new text found. Every detected area already has a box.' : 'No text found on this page.')
       return
     }
     const added = fresh.map(regionToBlock)
     commitBlocks([...get().blocks, ...added])
-    toast(`Found ${added.length} text area${added.length === 1 ? '' : 's'}`, { kind: 'success' })
+    toast(`Found ${added.length} ${get().project?.bubblesOnly ? 'speech bubble' : 'text area'}${added.length === 1 ? '' : 's'}${skipped ? ` (skipped ${skipped} outside bubbles)` : ''}`, { kind: 'success' })
 
     if (settings.autoOcr) await ocrBlocks(added.map((b) => b.id), pageId)
     if (settings.autoClean && get().pageId === pageId) await cleanBlocks(added.map((b) => b.id), {})
@@ -214,22 +231,38 @@ export const runGuarded = guarded
 export { startJob, stepJob }
 
 // ---------- whole project ----------
-export function detectAllPages(): Promise<void> {
+/**
+ * Detect every page that has no boxes yet. With `auto` (the project's "detect every page" option) it runs
+ * quietly in the background and skips pages it has already looked at, so empty pages aren't redone.
+ */
+export function detectAllPages(opts: { auto?: boolean } = {}): Promise<void> {
+  if (opts.auto && running) return Promise.resolve()
   return guarded(async () => {
     const { project, settings } = get()
     if (!project) return
     const needs: ModelId[] = settings.autoOcr ? ['detector', 'ocr'] : ['detector']
-    if (!(await ensureModels(needs))) return
+    if (opts.auto) {
+      const st = await window.api.modelStatus()
+      if (st.some((m) => needs.includes(m.id) && !m.installed)) {
+        toast('Auto-detect is on, but the text detector / OCR models are not installed yet.', {
+          ms: 9000,
+          action: { label: 'Get models', run: () => set({ dialog: 'models' }) }
+        })
+        return
+      }
+    } else if (!(await ensureModels(needs))) return
     const dir = project.readingDirection ?? 'rtl'
     const currentId = get().pageId
     // Only pages that have no boxes yet, so finished work is never touched.
     const todo: string[] = []
     for (const p of project.pages) {
+      if (opts.auto && p.detected) continue
       if (p.id === currentId) {
         if (get().blocks.length === 0) todo.push(p.id)
       } else if ((await window.api.readPageData(project.id, p.id)).blocks.length === 0) todo.push(p.id)
     }
     if (!todo.length) {
+      if (opts.auto) return
       toast('Every page already has text boxes. Use "Detect page" on a page to add missed ones.')
       return
     }
@@ -254,7 +287,7 @@ export function detectAllPages(): Promise<void> {
       prep.clean?.close()
       const res = await detectText(c, dir)
       masks.set(pid, res.mask)
-      const blocks = res.regions.map(regionToBlock)
+      const blocks = keepWanted(res.regions).map(regionToBlock)
       if (settings.autoOcr) {
         for (let j = 0; j < blocks.length; j++) {
           if (jobCancelled()) break
@@ -266,6 +299,7 @@ export function detectAllPages(): Promise<void> {
         await window.api.writePageData(project.id, pid, { ...prep.data, blocks })
         setProject(await window.api.setPageFlags(project.id, pid, { edited: true }))
       }
+      await markDetected(pid)
       total += blocks.length
       c.width = c.height = 0
       stepJob(i + 1)
@@ -274,6 +308,7 @@ export function detectAllPages(): Promise<void> {
     if (current && !jobCancelled()) {
       running = false
       await detectCurrentPage()
+      running = true // guarded()'s finally resets it
     }
   })
 }
@@ -282,4 +317,9 @@ export function detectAllPages(): Promise<void> {
 export async function reloadCurrentPage(): Promise<void> {
   const id = get().pageId
   if (id) await openPage(id)
+}
+
+/** Run detection in the background if the project has "detect every page" on. Safe to call often. */
+export function maybeAutoDetect(): void {
+  if (get().project?.autoDetect) void detectAllPages({ auto: true })
 }

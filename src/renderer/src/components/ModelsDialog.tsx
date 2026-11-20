@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Brain, CheckCircle2, Download, X } from 'lucide-react'
+import { Brain, CheckCircle2, Download, FolderOpen, Upload, X } from 'lucide-react'
 import type { ModelId, ModelStatus } from '../../../shared/types'
 import { set, toast, updateSettings, useStore } from '../store'
 
@@ -87,6 +87,25 @@ export function ModelsDialog() {
               </div>
             )
           })}
+        </div>
+        <div className="row wrap">
+          <button
+            className="btn small"
+            title="Use model files you already have (from another PC, a USB stick, or downloaded by hand). They are recognised by checksum, so file names don't matter."
+            onClick={async () => {
+              const r = await window.api.importModels()
+              if (!r) return
+              setModels(r.status)
+              if (r.installed.length) toast(`Imported ${r.installed.length} model file${r.installed.length === 1 ? '' : 's'}`, { kind: 'success' })
+              if (r.unknown.length) toast(`Not recognised (wrong file or version): ${r.unknown.slice(0, 4).join(', ')}${r.unknown.length > 4 ? '…' : ''}`, { kind: 'error', ms: 8000 })
+            }}
+          >
+            <Upload size={14} /> Import model files…
+          </button>
+          <button className="btn small" title="Open the folder where models are stored" onClick={() => void window.api.openModelsFolder()}>
+            <FolderOpen size={14} /> Models folder
+          </button>
+          <span className="muted small">For offline PCs: copy the files from a PC that has them.</span>
         </div>
         <h3>Performance</h3>
         <div className="form-grid">

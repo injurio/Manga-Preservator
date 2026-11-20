@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, BookPlus, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Trash2, Type } from 'lucide-react'
-import type { Block, BlockKind, TextStyle } from '../../../shared/types'
+import type { Block, BlockKind, TextPath, TextStyle } from '../../../shared/types'
+import { analyzeSfx, maxLetters } from '../lib/sfxfit'
 import { get, set, toast, useStore } from '../store'
 import { commitBlocks, commitClean, deleteBlock, setProject, updateBlock, updateBlockStyle } from '../lib/session'
 import { engine } from '../lib/engine'
@@ -379,6 +380,20 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
 
 /** Sound-effect helpers: a bold SFX look, or keep the original art and add a small English subtitle. */
 function SfxTools({ block }: { block: Block }) {
+  /** Follow how the original SFX is drawn: its slope, vertical stacking, or arc. */
+  const matchOriginal = (quiet = false): Partial<TextStyle> => {
+    const fit = analyzeSfx(block)
+    if (!fit) {
+      if (!quiet) toast('Could not read the original lettering in this box.')
+      return {}
+    }
+    if (!quiet) {
+      updateBlockStyle(block.id, fit.style)
+      toast(`Matched the original: ${fit.summary}. Fits about ${maxLetters(block, fit.style.path)} letters.`, { kind: 'success' })
+    }
+    return fit.style
+  }
+
   const sfxLook = (): void =>
     updateBlockStyle(block.id, {
       fontFamily: 'Impact',
@@ -386,7 +401,8 @@ function SfxTools({ block }: { block: Block }) {
       italic: false,
       uppercase: true,
       autoFit: true,
-      fontSize: Math.max(48, block.style.fontSize),
+      // Let auto-fit size the letters to the box: SFX are usually much bigger than dialogue.
+      fontSize: Math.max(48, Math.round(Math.max(block.w, block.h))),
       color: '#ffffff',
       strokeColor: '#000000',
       strokeWidth: 5,
@@ -396,8 +412,20 @@ function SfxTools({ block }: { block: Block }) {
       skew: block.style.skew || 10,
       letterSpacing: 2,
       lineHeight: 0.95,
-      padding: 2
+      padding: 2,
+      // Then follow the original's arrangement where it can be read.
+      ...matchOriginal(true)
     })
+
+  const st = block.style
+  const path = st.path ?? 'straight'
+  const PATHS: { id: TextPath; label: string; title: string }[] = [
+    { id: 'straight', label: 'Line', title: 'Letters on a straight line' },
+    { id: 'arc', label: 'Arc', title: 'Letters along an arch or curve' },
+    { id: 'wave', label: 'Wave', title: 'Letters bounce up and down' },
+    { id: 'stack', label: 'Stack', title: 'Letters stacked top to bottom, like vertical Japanese SFX' },
+    { id: 'stairs', label: 'Stairs', title: 'Each letter steps up or down' }
+  ]
 
   const subtitle = (): void => {
     // Keep the original SFX art; turn this box into a small outlined caption just below it.
@@ -444,7 +472,34 @@ function SfxTools({ block }: { block: Block }) {
       <button className="btn small" onClick={subtitle} title="Keep the original art and add a small English subtitle under it">
         Subtitle instead
       </button>
-      <span className="muted small">To erase the original SFX art, paint over it with the AI redraw brush (R).</span>
+      <button
+        className="btn small primary"
+        onClick={() => matchOriginal()}
+        title="Read the original SFX's slope, direction and curve, and arrange the English the same way. Do this before erasing the original."
+      >
+        Match original
+      </button>
+      <div className="row wrap" style={{ width: '100%' }}>
+        <span className="muted small">Arrange:</span>
+        <div className="segmented">
+          {PATHS.map((p) => (
+            <button key={p.id} className={path === p.id ? 'active' : ''} title={p.title} onClick={() => updateBlockStyle(block.id, { path: p.id })}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {(path === 'arc' || path === 'wave' || path === 'stairs') && (
+        <label className="opt" style={{ width: '100%' }} title={path === 'arc' ? 'Bend: + arches up, − curves down' : path === 'wave' ? 'Wave height' : 'Step: + goes down, − goes up'}>
+          {path === 'arc' ? 'Bend' : path === 'wave' ? 'Height' : 'Step'}
+          <input type="range" min={-100} max={100} value={st.curve ?? 0} onChange={(e) => updateBlockStyle(block.id, { curve: +e.target.value }, 'curve')} />
+          <span className="num-label">{st.curve ?? 0}</span>
+        </label>
+      )}
+      <span className="muted small">
+        Fits about {maxLetters(block)} letters. Suggestions for this box are kept to that length. To erase the original SFX art, paint over it with the
+        AI redraw brush (R).
+      </span>
     </div>
   )
 }

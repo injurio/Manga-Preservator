@@ -31,7 +31,13 @@ export interface TextStyle {
   /** Second, outer outline (classic SFX look). */
   outline2Color?: string
   outline2Width?: number
+  /** Letter arrangement (mainly SFX): along a line, an arc, a wave, stacked vertically, or as stairs. */
+  path?: TextPath
+  /** -100..100: bend of the arc / height of the wave / steepness of the stairs. */
+  curve?: number
 }
+
+export type TextPath = 'straight' | 'arc' | 'wave' | 'stack' | 'stairs'
 
 /** A text region on a page: where the original text is and what the English text should be. */
 export interface Block {
@@ -61,6 +67,8 @@ export interface PageMeta {
   originalName: string
   done: boolean
   edited: boolean
+  /** Text detection has run on this page (so auto-detect does not repeat it). */
+  detected?: boolean
 }
 
 export interface Project {
@@ -76,7 +84,13 @@ export interface Project {
   /** Free-text instructions for the AI translator: tone, characters, honorific policy. */
   guide?: string
   honorifics?: 'keep' | 'drop'
+  /** Detection keeps only text inside speech bubbles (skips captions, signs and text on artwork). */
+  bubblesOnly?: boolean
+  /** Detect (and read) text on every page automatically, including pages imported later. */
+  autoDetect?: boolean
 }
+
+export type ProjectOptions = Partial<Pick<Project, 'bubblesOnly' | 'autoDetect'>>
 
 export interface ProjectSummary {
   id: string
@@ -162,6 +176,8 @@ export type Provider = 'claude' | 'deepl' | 'offline'
 
 export interface TranslateItem {
   id: string
+  /** For SFX: shape of the box and how the letters are arranged, so suggestions fit it. */
+  shape?: { aspect: number; path: TextPath; maxChars: number }
   /** 1-based reading-order number, also drawn on the page image sent to Claude. */
   n: number
   kind: BlockKind

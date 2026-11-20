@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } fro
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import JSZip from 'jszip'
-import type { Accelerator, FontInfo, ModelId, PageData, Project, TranslateRequest } from '../shared/types'
+import type { Accelerator, FontInfo, ModelId, PageData, Project, ProjectOptions, TranslateRequest } from '../shared/types'
 import {
   assertId,
   FONT_EXTS,
@@ -17,7 +17,7 @@ import {
 import * as projects from './projects'
 import { importPaths } from './importer'
 import { InboxWatcher } from './inbox'
-import { cancelDownload, downloadModel, modelStatus } from './models'
+import { cancelDownload, downloadModel, importModelFiles, modelStatus, modelsDir } from './models'
 import * as ai from './ai'
 import * as pageOps from './pages'
 import { setSecret } from './secrets'
@@ -190,6 +190,20 @@ function registerIpc(): void {
     return modelStatus()
   })
   h('models:cancel', (id: ModelId) => cancelDownload(id))
+  h('models:import', async () => {
+    if (!win) return null
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Import AI model files (.onnx, .txt, .json) or a folder containing them',
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      filters: [{ name: 'Model files', extensions: ['onnx', 'txt', 'json'] }]
+    })
+    if (res.canceled || !res.filePaths.length) return null
+    return { ...(await importModelFiles(res.filePaths)), status: await modelStatus() }
+  })
+  h('models:openFolder', async () => {
+    await fs.mkdir(modelsDir(), { recursive: true })
+    await shell.openPath(modelsDir())
+  })
   h('ai:setAccelerator', (a: Accelerator) => ai.setAccelerator(a === 'gpu' ? 'gpu' : 'cpu'))
   h('ai:detect', (image: Float32Array) => ai.detect(image))
   h('ai:ocr', (pixels: Float32Array) => ai.ocr(pixels))
@@ -202,6 +216,9 @@ function registerIpc(): void {
       guide: patch?.guide,
       honorifics: patch?.honorifics
     })
+  )
+  h('projects:setOptions', (id: string, o: ProjectOptions) =>
+    projects.updateProjectSettings(id, { bubblesOnly: o?.bubblesOnly, autoDetect: o?.autoDetect })
   )
   h('translate:status', () => translatorStatus())
   h('translate:setKey', async (name: 'anthropic' | 'deepl', key: string | null) => {

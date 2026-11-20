@@ -103,7 +103,7 @@ export async function deleteProject(id: string): Promise<void> {
   await shell.trashItem(projectDir(id))
 }
 
-export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics'>>): Promise<Project> {
+export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics' | 'bubblesOnly' | 'autoDetect'>>): Promise<Project> {
   return mutateProject(id, (p) => {
     if (patch.defaultStyle) p.defaultStyle = patch.defaultStyle
     if (patch.readingDirection === 'rtl' || patch.readingDirection === 'ltr') p.readingDirection = patch.readingDirection
@@ -114,6 +114,8 @@ export async function updateProjectSettings(id: string, patch: Partial<Pick<Proj
     }
     if (typeof patch.guide === 'string') p.guide = patch.guide.slice(0, 8000)
     if (patch.honorifics === 'keep' || patch.honorifics === 'drop') p.honorifics = patch.honorifics
+    if (typeof patch.bubblesOnly === 'boolean') p.bubblesOnly = patch.bubblesOnly
+    if (typeof patch.autoDetect === 'boolean') p.autoDetect = patch.autoDetect
   })
 }
 
@@ -160,12 +162,13 @@ export const reorderPages = (id: string, order: string[]): Promise<Project> =>
     p.pages = [...next, ...byId.values()]
   })
 
-export const setPageFlags = (id: string, pageId: string, flags: Partial<Pick<PageMeta, 'done' | 'edited'>>): Promise<Project> =>
+export const setPageFlags = (id: string, pageId: string, flags: Partial<Pick<PageMeta, 'done' | 'edited' | 'detected'>>): Promise<Project> =>
   mutateProject(id, (p) => {
     const page = p.pages.find((x) => x.id === pageId)
     if (!page) return
     if (typeof flags.done === 'boolean') page.done = flags.done
     if (typeof flags.edited === 'boolean') page.edited = flags.edited
+    if (typeof flags.detected === 'boolean') page.detected = flags.detected
   })
 
 export async function getPage(id: string, pageId: string): Promise<PageMeta> {

@@ -1,4 +1,5 @@
 import type { Block, TextStyle } from '../../../shared/types'
+import { drawPathText } from './textpath'
 
 export const PRESET_FONTS = [
   'Comic Sans MS',
@@ -105,6 +106,11 @@ export function drawBlock(ctx: CanvasRenderingContext2D, block: Block): void {
   if (style.rotation) ctx.rotate((style.rotation * Math.PI) / 180)
   // Slant (SFX): shear around the box centre.
   if (style.skew) ctx.transform(1, 0, Math.tan((-style.skew * Math.PI) / 180), 1, 0, 0)
+  if (style.path && style.path !== 'straight') {
+    drawPathText(ctx, text.replace(/\s*\n\s*/g, ' '), style, block.w, block.h)
+    ctx.restore()
+    return
+  }
   const layout = layoutText(ctx, text, style, block.w, block.h)
   ctx.textBaseline = 'middle'
   ctx.textAlign = style.align

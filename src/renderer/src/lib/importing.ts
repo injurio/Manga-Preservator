@@ -3,6 +3,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { ImportResult, Project } from '../../../shared/types'
 import { get, set, toast } from '../store'
 import { syncAfterPagesChanged } from './session'
+import { maybeAutoDetect } from './autotext'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -73,6 +74,7 @@ export async function handleImportResult(project: Project, result: ImportResult,
       (result.skipped.length ? ` · skipped ${result.skipped.length} unsupported file(s)` : ''),
     { kind: added ? 'success' : 'info' }
   )
+  maybeAutoDetect()
   if (result.tall.length) {
     toast(`${result.tall.length} image${result.tall.length === 1 ? ' looks' : 's look'} like a webtoon strip.`, {
       ms: 15000,

@@ -11,8 +11,9 @@ import { readProject } from './projects'
 export const CLAUDE_MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const
 let claudeModel: string = 'claude-opus-5-5'
 
+/** Any Claude model ID is accepted, so newer models can be used without an app update. */
 export function setClaudeModel(m: string): void {
-  if ((CLAUDE_MODELS as readonly string[]).includes(m)) claudeModel = m
+  if (/^claude-[a-z0-9.-]{3,60}$/.test(m)) claudeModel = m
 }
 
 export async function translatorStatus(): Promise<TranslatorStatus> {
@@ -49,7 +50,7 @@ function systemPrompt(p: Project): string {
     'Rules:',
     '- Boxes are given in reading order; the page image (if provided) shows each box outlined with its number. Use it to work out who is speaking and the mood.',
     '- The Japanese comes from OCR and may contain small errors; infer the intended text, and mention a likely misread in the note.',
-    '- Sound effects (kind "sfx"): give a short English SFX (e.g. "BAM", "THUD", "Ba-dump") in natural, and the romanized original in literal.',
+    '- Sound effects (kind "sfx"): give a short English SFX (e.g. "BAM", "THUD", "Ba-dump") in natural, and the romanized original in literal. When a box has a "shape", the English must fit that lettering: stay within max_letters, and prefer onomatopoeia whose rhythm suits the arrangement (stacked letters read top to bottom, so short punchy words; arcs and waves suit drawn-out sounds like WHOOOSH).',
     '- Return one entry for every id you were given, with the same id. Do not merge or split boxes.',
     p.honorifics === 'drop'
       ? '- Honorifics: drop -san/-kun/-chan/-sama and convey the nuance through wording instead.'
@@ -69,7 +70,15 @@ async function translateClaude(req: TranslateRequest, project: Project): Promise
   const client = new Anthropic({ apiKey })
   const payload = {
     previous_page: req.previous.slice(-30),
-    boxes: req.items.map((i) => ({ id: i.id, number: i.n, kind: i.kind, japanese: i.source }))
+    boxes: req.items.map((i) => ({
+      id: i.id,
+      number: i.n,
+      kind: i.kind,
+      japanese: i.source,
+      ...(i.shape
+        ? { shape: { arrangement: i.shape.path, width_to_height: Math.round(i.shape.aspect * 100) / 100, max_letters: i.shape.maxChars } }
+        : {})
+    }))
   }
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
   if (req.pageImage) {

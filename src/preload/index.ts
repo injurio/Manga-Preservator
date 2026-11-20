@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
+import type { ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -20,7 +20,7 @@ const api = {
   importDialog: (id: string, mode: 'files' | 'folder') => invoke<ImportResponse | null>('pages:importDialog', id, mode),
   deletePages: (id: string, pageIds: string[]) => invoke<Project>('pages:delete', id, pageIds),
   reorderPages: (id: string, order: string[]) => invoke<Project>('pages:reorder', id, order),
-  setPageFlags: (id: string, pageId: string, flags: { done?: boolean; edited?: boolean }) =>
+  setPageFlags: (id: string, pageId: string, flags: { done?: boolean; edited?: boolean; detected?: boolean }) =>
     invoke<Project>('pages:setFlags', id, pageId, flags),
 
   readPageImage: (id: string, pageId: string) => invoke<Uint8Array>('page:readImage', id, pageId),
@@ -72,6 +72,10 @@ const api = {
   replacePageImage: (id: string, pageId: string, png: Uint8Array) => invoke<Project>('pages:replaceImage', id, pageId, png),
   revertPageImage: (id: string, pageId: string) => invoke<Project>('pages:revertImage', id, pageId),
   writeThumb: (id: string, pageId: string, jpg: Uint8Array) => invoke<void>('pages:writeThumb', id, pageId, jpg),
+
+  setProjectOptions: (id: string, o: ProjectOptions) => invoke<Project>('projects:setOptions', id, o),
+  importModels: () => invoke<{ installed: string[]; unknown: string[]; status: ModelStatus[] } | null>('models:import'),
+  openModelsFolder: () => invoke<void>('models:openFolder'),
 
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 

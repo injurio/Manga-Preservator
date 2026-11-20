@@ -2,6 +2,7 @@ import type { Block, Candidate, GlossaryEntry, Provider } from '../../../shared/
 import { get, set, toast } from '../store'
 import { engine } from './engine'
 import { commitBlocks, openPage } from './session'
+import { maxLetters } from './sfxfit'
 
 let busy = false
 
@@ -80,7 +81,14 @@ export async function suggest(ids?: string[]): Promise<void> {
     const res = await window.api.translatePage({
       projectId: project.id,
       providers,
-      items: targets.map((b) => ({ id: b.id, n: blocks.indexOf(b) + 1, kind: b.kind, source: b.source })),
+      items: targets.map((b) => ({
+        id: b.id,
+        n: blocks.indexOf(b) + 1,
+        kind: b.kind,
+        source: b.source,
+        // SFX: tell the translator the box shape and arrangement so suggestions fit it.
+        shape: b.kind === 'sfx' ? { aspect: b.w / Math.max(1, b.h), path: b.style.path ?? 'straight', maxChars: maxLetters(b) } : undefined
+      })),
       previous: await previousLines(),
       pageImage: providers.includes('claude') && settings.sendPageImage ? pageImage(blocks) : undefined
     })

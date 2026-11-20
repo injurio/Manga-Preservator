@@ -43,7 +43,9 @@ import { CanvasView } from './CanvasView'
 import { BlockPanel } from './BlockPanel'
 import { ExportDialog } from './ExportDialog'
 import { JobBar } from './JobBar'
-import { cleanText, detectAllPages, detectCurrentPage } from '../lib/autotext'
+import { cleanText, detectAllPages, detectCurrentPage, maybeAutoDetect } from '../lib/autotext'
+import { DetectMenu } from './DetectMenu'
+import { AiStatus } from './AiStatus'
 import { nextUnconfirmed, suggest } from '../lib/translate'
 import { warmRedraw } from '../lib/redraw'
 import { handleImportResult } from '../lib/importing'
@@ -96,6 +98,12 @@ export function Editor() {
       if (s.find((m) => m.id === 'inpaint')?.installed) warmRedraw()
     })
   }, [])
+
+  // "Detect every page automatically": start once the first page is on screen.
+  const hasPage = !!pageId
+  useEffect(() => {
+    if (hasPage || !project.pages.length) maybeAutoDetect()
+  }, [project.id, hasPage])
 
   useEffect(() => {
     const down = (e: KeyboardEvent): void => {
@@ -215,6 +223,7 @@ export function Editor() {
         >
           <Layers size={15} /><span className="lbl">All pages</span>
         </button>
+        <DetectMenu />
         <button
           className="btn"
           title="Erase the original lettering in all boxes on this page (plain backgrounds only)"
@@ -272,6 +281,7 @@ export function Editor() {
         <span className={`save-state ${saveState}`}>
           {saveState === 'saved' ? 'All changes saved' : saveState === 'saving' ? 'Saving…' : 'Unsaved changes'}
         </span>
+        <AiStatus />
         <ThemeSwitch />
         <button className="icon-btn" title="Keyboard shortcuts (?)" onClick={() => set({ dialog: 'shortcuts' })}>
           <Keyboard size={17} />
