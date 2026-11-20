@@ -17,10 +17,14 @@ export interface Settings {
   autoOcr: boolean
   /** Erase the original lettering right after detecting (plain backgrounds only). */
   autoClean: boolean
+  /** "Apply to all pages" in the detection menu also gets translation suggestions. */
+  applyTranslate?: boolean
   accelerator: 'cpu' | 'gpu'
   /** Which configured translators to ask for suggestions. */
-  translators: { claude: boolean; deepl: boolean; offline: boolean }
+  /** flash is optional so settings saved by 1.1 (without it) still load; missing means on. */
+  translators: { claude: boolean; flash?: boolean; deepl: boolean; offline: boolean }
   claudeModel: string
+  flashModel: string
   /** Attach the page image (with numbered boxes) when asking Claude, so it can see who is speaking. */
   sendPageImage: boolean
   /** Put the first suggestion into empty English fields (still unconfirmed). */
@@ -87,7 +91,7 @@ interface State {
 }
 
 const SETTINGS_KEY = 'mp.settings'
-const DEFAULT_SETTINGS: Settings = { theme: 'dark', pageDim: 0, pageWarm: 0, uiScale: 1, breakMinutes: 0, autoOcr: true, autoClean: false, accelerator: 'cpu', translators: { claude: true, deepl: true, offline: true }, claudeModel: 'claude-opus-5-5', sendPageImage: true, prefillFirst: true, autoRedraw: true }
+const DEFAULT_SETTINGS: Settings = { theme: 'dark', pageDim: 0, pageWarm: 0, uiScale: 1, breakMinutes: 0, autoOcr: true, autoClean: false, applyTranslate: true, accelerator: 'cpu', translators: { claude: true, flash: true, deepl: true, offline: true }, claudeModel: 'claude-opus-5-5', flashModel: 'gpt-6.2-sol-official', sendPageImage: true, prefillFirst: true, autoRedraw: true }
 
 function loadSettings(): Settings {
   try {

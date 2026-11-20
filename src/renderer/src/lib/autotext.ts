@@ -3,7 +3,7 @@ import { get, set, toast } from '../store'
 import { engine, preparePage } from './engine'
 import { detectText, ocrTensor, overlapFraction, padRect, type DetectedRegion } from './detect'
 import { inpaintMask, textMaskFor } from './inpaint'
-import { commitBlocks, commitClean, defaultStyle, newBlockId, openPage, setProject } from './session'
+import { commitBlocks, commitClean, defaultStyle, flush, newBlockId, openPage, setProject } from './session'
 
 /** Text masks of pages detected this session, so cleaning doesn't need to re-run the detector. */
 const masks = new Map<string, HTMLCanvasElement>()
@@ -43,6 +43,7 @@ function regionToBlock(r: DetectedRegion): Block {
     kind: r.inBubble ? 'bubble' : 'caption',
     ...r.box,
     textRect: r.text,
+    bubble: r.shape,
     source: '',
     translation: '',
     status: 'untranslated',
@@ -168,7 +169,7 @@ const inpaintInstalled = async (): Promise<boolean> =>
  * Plain backgrounds get a quick flat fill from the text mask; text over artwork (or everything, with `ai`)
  * is redrawn by the inpainting model when it's installed.
  */
-async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean }): Promise<void> {
+async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean; quiet?: boolean }): Promise<void> {
   const pageId = get().pageId
   const mask = pageId ? masks.get(pageId) : undefined
   if (!mask || !pageId) return
@@ -199,7 +200,7 @@ async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean 
       )
       commitClean(patch)
       if (patch) redrawn = busy.length
-    } else {
+    } else if (!opts.quiet) {
       const nums = busy.map((b) => blocks.indexOf(b) + 1).join(', ')
       toast(`Skipped box ${nums}: the text is over artwork. Get the AI redraw model, or use Clone.`, {
         ms: 9000,
@@ -208,7 +209,7 @@ async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean 
     }
   }
   const parts = [flat && `cleaned ${flat}`, redrawn && `redrew ${redrawn} with AI`].filter(Boolean)
-  if (parts.length) toast(`Text removed: ${parts.join(', ')} box${flat + redrawn === 1 ? '' : 'es'}`, { kind: 'success' })
+  if (parts.length && !opts.quiet) toast(`Text removed: ${parts.join(', ')} box${flat + redrawn === 1 ? '' : 'es'}`, { kind: 'success' })
 }
 
 /** Remove the original lettering from the given boxes (default: all boxes on the page). */
@@ -237,7 +238,12 @@ export { startJob, stepJob }
  */
 export function detectAllPages(opts: { auto?: boolean } = {}): Promise<void> {
   if (opts.auto && running) return Promise.resolve()
-  return guarded(async () => {
+  return guarded(() => detectAllWork(opts))
+}
+
+/** The work behind "All pages", for callers that already hold the busy guard. */
+async function detectAllWork(opts: { auto?: boolean; quiet?: boolean } = {}): Promise<void> {
+  {
     const { project, settings } = get()
     if (!project) return
     const needs: ModelId[] = settings.autoOcr ? ['detector', 'ocr'] : ['detector']
@@ -262,7 +268,7 @@ export function detectAllPages(opts: { auto?: boolean } = {}): Promise<void> {
       } else if ((await window.api.readPageData(project.id, p.id)).blocks.length === 0) todo.push(p.id)
     }
     if (!todo.length) {
-      if (opts.auto) return
+      if (opts.auto || opts.quiet) return
       toast('Every page already has text boxes. Use "Detect page" on a page to add missed ones.')
       return
     }
@@ -310,6 +316,90 @@ export function detectAllPages(opts: { auto?: boolean } = {}): Promise<void> {
       await detectCurrentPage()
       running = true // guarded()'s finally resets it
     }
+  }
+}
+
+/**
+ * Erase the original lettering on every page that has boxes but no cleaning yet (pages you cleaned by
+ * hand are left alone). Each page is opened in the editor and cleaned like "Clean text" would.
+ */
+async function cleanAllWork(): Promise<{ pages: number }> {
+  const { project } = get()
+  if (!project) return { pages: 0 }
+  await flush()
+  const todo: string[] = []
+  for (const p of project.pages) {
+    const data = await window.api.readPageData(project.id, p.id)
+    if (!data.blocks.length) continue
+    if (await window.api.readPageClean(project.id, p.id)) continue
+    todo.push(p.id)
+  }
+  if (!todo.length) return { pages: 0 }
+  if (!(await ensureModels(['detector']))) return { pages: 0 }
+  let pages = 0
+  for (let i = 0; i < todo.length; i++) {
+    if (jobCancelled()) break
+    const pid = todo[i]
+    const num = project.pages.findIndex((p) => p.id === pid) + 1
+    startJob(`Cleaning page ${num} (${i + 1} of ${todo.length})…`, todo.length)
+    stepJob(i)
+    if (get().pageId !== pid) await openPage(pid)
+    if (get().pageId !== pid || !(await maskFor(pid))) continue
+    startJob(`Cleaning page ${num} (${i + 1} of ${todo.length})…`, todo.length)
+    stepJob(i)
+    await cleanBlocks(
+      get().blocks.map((b) => b.id),
+      { quiet: true }
+    )
+    await flush()
+    pages++
+  }
+  return { pages }
+}
+
+export interface ApplyOptions {
+  detect: boolean
+  translate: boolean
+  clean: boolean
+}
+
+/**
+ * The detection menu's "Apply to all pages": detect (and read) pages without boxes, get translation
+ * suggestions, then erase the lettering, in that order. Finished work is skipped, so a stopped run resumes.
+ */
+export async function applyToAllPages(o: ApplyOptions): Promise<void> {
+  // Background auto-detect may be running: wait for it instead of refusing.
+  if (running) {
+    toast('Waiting for the background detection to finish, then applying…')
+    while (running) await new Promise((r) => setTimeout(r, 300))
+  }
+  return guarded(async () => {
+    const { project } = get()
+    if (!project) return
+    const steps = [o.detect && 'detect and read text', o.translate && 'get translation suggestions', o.clean && 'erase the original lettering'].filter(Boolean)
+    if (!steps.length) return void toast('Tick at least one step first.')
+    const { suggestAllWork } = await import('./translate')
+    if (o.detect) {
+      await detectAllWork({ quiet: true })
+      running = true // detectAllWork may hand the current page to detectCurrentPage(), which resets it
+    }
+    if (jobCancelled()) return void toast('Stopped. Apply again to continue where it left off.')
+    if (o.translate) {
+      set({ job: null })
+      await suggestAllWork(true)
+    }
+    if (get().job?.cancelled) return void toast('Stopped. Apply again to continue where it left off.')
+    let cleaned = 0
+    if (o.clean) {
+      set({ job: null })
+      cleaned = (await cleanAllWork()).pages
+    }
+    if (jobCancelled()) return void toast('Stopped. Apply again to continue where it left off.')
+    toast(`Done: ${steps.join(', ')}${o.clean ? ` (${cleaned} page${cleaned === 1 ? '' : 's'} cleaned)` : ''}. Now review and confirm the English.`, {
+      kind: 'success',
+      ms: 10000,
+      action: { label: 'Next to review', run: () => void import('./translate').then((m) => m.nextUnconfirmed()) }
+    })
   })
 }
 

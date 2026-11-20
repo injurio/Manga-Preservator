@@ -1,6 +1,7 @@
-import type { Block, Candidate, GlossaryEntry, Provider } from '../../../shared/types'
+import type { Block, Candidate, GlossaryEntry, Provider, TranslateItem, TranslateResponse } from '../../../shared/types'
 import { get, set, toast } from '../store'
-import { engine } from './engine'
+import { engine, preparePage } from './engine'
+import { runGuarded, startJob, stepJob } from './autotext'
 import { commitBlocks, openPage } from './session'
 import { maxLetters } from './sfxfit'
 
@@ -10,6 +11,8 @@ export const SOURCE_LABEL: Record<Candidate['source'], string> = {
   memory: 'Memory',
   claude: 'Claude',
   'claude-literal': 'Claude · literal',
+  flash: 'Flash AI',
+  'flash-literal': 'Flash AI · literal',
   deepl: 'DeepL',
   offline: 'Offline (rough)'
 }
@@ -20,6 +23,7 @@ export async function activeProviders(): Promise<Provider[]> {
   const want = get().settings.translators
   const out: Provider[] = []
   if (want.claude && st.claudeKey) out.push('claude')
+  if (want.flash !== false && st.flashKey) out.push('flash')
   if (want.deepl && st.deeplKey) out.push('deepl')
   if (want.offline && st.offlineInstalled) out.push('offline')
   return out
@@ -28,12 +32,16 @@ export async function activeProviders(): Promise<Provider[]> {
 /** The original page, downscaled, with each box outlined and numbered as Claude will see it. */
 function pageImage(blocks: Block[]): string | undefined {
   if (!engine.ready || !engine.base) return undefined
-  const scale = Math.min(1, 1568 / Math.max(engine.width, engine.height))
+  return pageImageOf(engine.base, engine.width, engine.height, blocks)
+}
+
+function pageImageOf(src: CanvasImageSource, width: number, height: number, blocks: Block[]): string {
+  const scale = Math.min(1, 1568 / Math.max(width, height))
   const c = document.createElement('canvas')
-  c.width = Math.round(engine.width * scale)
-  c.height = Math.round(engine.height * scale)
+  c.width = Math.round(width * scale)
+  c.height = Math.round(height * scale)
   const ctx = c.getContext('2d')!
-  ctx.drawImage(engine.base, 0, 0, c.width, c.height)
+  ctx.drawImage(src, 0, 0, c.width, c.height)
   ctx.lineWidth = 3
   ctx.font = 'bold 22px sans-serif'
   blocks.forEach((b, i) => {
@@ -50,15 +58,48 @@ function pageImage(blocks: Block[]): string | undefined {
   return c.toDataURL('image/jpeg', 0.82).split(',')[1]
 }
 
-async function previousLines(): Promise<{ source: string; translation: string }[]> {
-  const { project, pageId } = get()
+/** English of the page before, so names and tone carry over (confirmed lines and suggestions under review). */
+async function previousLines(pageId = get().pageId): Promise<{ source: string; translation: string }[]> {
+  const { project } = get()
   if (!project || !pageId) return []
   const idx = project.pages.findIndex((p) => p.id === pageId)
   if (idx <= 0) return []
-  const data = await window.api.readPageData(project.id, project.pages[idx - 1].id)
-  return data.blocks
-    .filter((b) => b.status === 'confirmed' && b.translation.trim())
-    .map((b) => ({ source: b.source, translation: b.translation }))
+  const prevId = project.pages[idx - 1].id
+  const blocks = prevId === get().pageId ? get().blocks : (await window.api.readPageData(project.id, prevId)).blocks
+  return linesOf(blocks)
+}
+
+const linesOf = (blocks: Block[]): { source: string; translation: string }[] =>
+  blocks.filter((b) => b.source.trim() && b.translation.trim()).map((b) => ({ source: b.source, translation: b.translation }))
+
+function toItems(all: Block[], targets: Block[]): TranslateItem[] {
+  return targets.map((b) => ({
+    id: b.id,
+    n: all.indexOf(b) + 1,
+    kind: b.kind,
+    source: b.source,
+    // SFX: tell the translator the box shape and arrangement so suggestions fit it.
+    shape: b.kind === 'sfx' ? { aspect: b.w / Math.max(1, b.h), path: b.style.path ?? 'straight', maxChars: maxLetters(b) } : undefined
+  }))
+}
+
+/** Put suggestions on the boxes; pre-fill empty English with the first non-literal one when enabled. */
+function applyCandidates(blocks: Block[], res: TranslateResponse): { blocks: Block[]; filled: number } {
+  const prefill = get().settings.prefillFirst
+  let filled = 0
+  const next = blocks.map((b) => {
+    const cands = res.candidates[b.id]
+    if (!cands) return b
+    const patch: Partial<Block> = { candidates: cands }
+    const first = cands.find((c) => !c.source.endsWith('-literal'))
+    if (prefill && !b.translation.trim() && first && b.status !== 'confirmed') {
+      patch.translation = first.text
+      patch.status = 'suggested'
+      filled++
+    }
+    return { ...b, ...patch }
+  })
+  return { blocks: next, filled }
 }
 
 /** Ask every active translator for suggestions for the given boxes (default: unconfirmed boxes with Japanese). */
@@ -73,7 +114,7 @@ export async function suggest(ids?: string[]): Promise<void> {
   }
   const providers = await activeProviders()
   if (!providers.length) {
-    toast('Translation memory only: set up a translator (Claude, DeepL or the offline model) for more suggestions.', { ms: 6000 })
+    toast('Translation memory only: set up a translator (Claude, Flash AI, DeepL or the offline model) for more suggestions.', { ms: 6000 })
   }
   busy = true
   set({ job: { label: `Getting suggestions${providers.length ? ' from ' + providers.join(', ') : ''}…`, done: 0, total: 1 } })
@@ -81,31 +122,12 @@ export async function suggest(ids?: string[]): Promise<void> {
     const res = await window.api.translatePage({
       projectId: project.id,
       providers,
-      items: targets.map((b) => ({
-        id: b.id,
-        n: blocks.indexOf(b) + 1,
-        kind: b.kind,
-        source: b.source,
-        // SFX: tell the translator the box shape and arrangement so suggestions fit it.
-        shape: b.kind === 'sfx' ? { aspect: b.w / Math.max(1, b.h), path: b.style.path ?? 'straight', maxChars: maxLetters(b) } : undefined
-      })),
+      items: toItems(blocks, targets),
       previous: await previousLines(),
-      pageImage: providers.includes('claude') && settings.sendPageImage ? pageImage(blocks) : undefined
+      pageImage: (providers.includes('claude') || providers.includes('flash')) && settings.sendPageImage ? pageImage(blocks) : undefined
     })
     if (get().pageId !== pageId) return
-    let filled = 0
-    const next = get().blocks.map((b) => {
-      const cands = res.candidates[b.id]
-      if (!cands) return b
-      const patch: Partial<Block> = { candidates: cands }
-      const first = cands.find((c) => c.source !== 'claude-literal')
-      if (settings.prefillFirst && !b.translation.trim() && first && b.status !== 'confirmed') {
-        patch.translation = first.text
-        patch.status = 'suggested'
-        filled++
-      }
-      return { ...b, ...patch }
-    })
+    const { blocks: next, filled } = applyCandidates(get().blocks, res)
     commitBlocks(next)
     for (const e of res.errors) toast(e, { kind: 'error', ms: 8000 })
     const got = Object.keys(res.candidates).length
@@ -115,6 +137,139 @@ export async function suggest(ids?: string[]): Promise<void> {
   } finally {
     busy = false
     set({ job: null })
+  }
+}
+
+/** Boxes a batch should ask about: not confirmed, has Japanese, and no English or suggestions yet. */
+const needsSuggestion = (b: Block): boolean => b.status !== 'confirmed' && !!b.source.trim() && !b.translation.trim() && !b.candidates?.length
+
+/** Errors that will fail every page the same way, so the batch stops instead of burning through pages. */
+const FATAL = /rejected|not enough credits|credit limit|quota|not available for this key|No .* key saved/i
+
+/**
+ * Suggestions for every page, in reading order. Boxes that already have English or suggestions are skipped,
+ * so a stopped run resumes where it left off. Each page sees the previous page's English for continuity.
+ */
+export function suggestAllPages(): Promise<void> {
+  if (busy) {
+    toast('Already fetching suggestions…')
+    return Promise.resolve()
+  }
+  return runGuarded(async () => void (await suggestAllWork(true)))
+}
+
+/**
+ * The work behind Suggest all, for callers that already hold the busy guard (Apply to all pages).
+ * `ask` shows the confirmation first. Returns false if the user declined or nothing could run.
+ */
+export async function suggestAllWork(ask: boolean): Promise<boolean> {
+  {
+    const { project } = get()
+    if (!project) return false
+    const providers = await activeProviders()
+    if (!providers.length) {
+      toast('Set up a translator first (Claude, Flash AI, DeepL or the offline model).', {
+        action: { label: 'AI setup', run: () => set({ dialog: 'translation', translationTab: 'translators' }) }
+      })
+      return false
+    }
+    // Count the work first so the confirmation can say how much it is.
+    const todo: { id: string; boxes: number }[] = []
+    let boxes = 0
+    for (const p of project.pages) {
+      const blocks = p.id === get().pageId ? get().blocks : (await window.api.readPageData(project.id, p.id)).blocks
+      const n = blocks.filter(needsSuggestion).length
+      if (n) {
+        todo.push({ id: p.id, boxes: n })
+        boxes += n
+      }
+    }
+    if (!todo.length) {
+      if (ask) toast('Every box with Japanese already has English or suggestions. Use Suggest on a page to ask again.')
+      return true
+    }
+    const names = providers.map((p) => ({ claude: 'Claude', flash: 'Flash AI', deepl: 'DeepL', offline: 'offline model' })[p]).join(', ')
+    const paid = providers.some((p) => p !== 'offline')
+    if (
+      ask &&
+      !window.confirm(
+        `Get suggestions for ${boxes} box${boxes === 1 ? '' : 'es'} on ${todo.length} page${todo.length === 1 ? '' : 's'} from ${names}?\n\n` +
+          (paid ? 'This uses your translator credits. ' : '') +
+          'You can press Stop at any time; finished pages are kept and the next run continues from there.'
+      )
+    )
+      return false
+
+    busy = true
+    const send = get().settings.sendPageImage && (providers.includes('claude') || providers.includes('flash'))
+    startJob(`Translating ${todo.length} page(s) with ${names}…`, todo.length)
+    let done = 0
+    let filledTotal = 0
+    let failedInRow = 0
+    let stopReason = ''
+    try {
+      for (let i = 0; i < todo.length; i++) {
+        if (get().job?.cancelled) break
+        const pid = todo[i].id
+        const num = project.pages.findIndex((p) => p.id === pid) + 1
+        stepJob(i, `Page ${num}: getting suggestions for ${todo[i].boxes} box(es)…`)
+        const isCurrent = (): boolean => pid === get().pageId
+        let blocks: Block[]
+        let image: string | undefined
+        if (isCurrent()) {
+          blocks = get().blocks
+          image = send ? pageImage(blocks) : undefined
+        } else {
+          const prep = await preparePage(project.id, pid)
+          blocks = prep.data.blocks
+          image = send ? pageImageOf(prep.image, prep.image.width, prep.image.height, blocks) : undefined
+          prep.image.close()
+          prep.clean?.close()
+        }
+        const targets = blocks.filter(needsSuggestion)
+        if (!targets.length) {
+          stepJob(i + 1)
+          continue
+        }
+        const res = await window.api.translatePage({
+          projectId: project.id,
+          providers,
+          items: toItems(blocks, targets),
+          previous: await previousLines(pid),
+          pageImage: image
+        })
+        // Re-read right before writing: the user may have opened or edited this page meanwhile.
+        if (isCurrent()) {
+          const out = applyCandidates(get().blocks, res)
+          commitBlocks(out.blocks)
+          filledTotal += out.filled
+        } else {
+          const fresh = await window.api.readPageData(project.id, pid)
+          const out = applyCandidates(fresh.blocks, res)
+          await window.api.writePageData(project.id, pid, { ...fresh, blocks: out.blocks })
+          filledTotal += out.filled
+        }
+        const got = Object.keys(res.candidates).length
+        if (got) done++
+        const fatal = res.errors.find((e) => FATAL.test(e))
+        // Only translation-memory hits (or nothing) and errors: the translators are failing.
+        const llmOk = Object.values(res.candidates).some((c) => c.some((x) => x.source !== 'memory'))
+        failedInRow = res.errors.length && !llmOk ? failedInRow + 1 : 0
+        if (fatal) stopReason = fatal
+        else if (failedInRow >= 3) stopReason = res.errors[0]
+        if (stopReason) break
+        stepJob(i + 1)
+      }
+    } finally {
+      busy = false
+    }
+    if (stopReason) toast(`Stopped after ${done} page(s): ${stopReason}`, { kind: 'error', ms: 12000 })
+    else
+      toast(
+        `Suggestions added on ${done} page(s)${filledTotal ? `, ${filledTotal} boxes pre-filled for review` : ''}${get().job?.cancelled ? ' (stopped; run again to continue)' : ''}`,
+        { kind: 'success', ms: 8000 }
+      )
+    return !stopReason
   }
 }
 

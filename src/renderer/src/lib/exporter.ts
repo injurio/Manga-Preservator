@@ -1,6 +1,7 @@
 import type { PageMeta, Project } from '../../../shared/types'
 import { preparePage } from './engine'
 import { drawBlock } from './text'
+import { addBubbleOutlines, needsOutlines } from './detect'
 
 export type ExportFormat = 'png' | 'jpg' | 'webp'
 
@@ -16,8 +17,10 @@ async function renderPage(projectId: string, page: PageMeta): Promise<HTMLCanvas
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, c.width, c.height)
   ctx.drawImage(p.image, 0, 0)
+  // Pages never opened since bubble outlines were added: trace them now, as the editor would.
+  const blocks = (needsOutlines(p.data.blocks) && addBubbleOutlines(p.data.blocks, ctx.getImageData(0, 0, c.width, c.height))) || p.data.blocks
   if (p.clean) ctx.drawImage(p.clean, 0, 0)
-  for (const b of p.data.blocks) drawBlock(ctx, b)
+  for (const b of blocks) drawBlock(ctx, b)
   p.image.close()
   p.clean?.close()
   return c

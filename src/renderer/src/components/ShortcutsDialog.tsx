@@ -38,6 +38,7 @@ const GROUPS: [string, [string, string][]][] = [
       ['Ctrl+Enter', 'Confirm translation and go to next box'],
       ['N', 'Next unconfirmed box (across pages)'],
       ['L', 'Get translation suggestions for the page'],
+      ['Shift+L', 'Get suggestions for every page (skips boxes that already have some)'],
       ['D', 'Detect text on the page'],
       ['Arrows (+Shift)', 'Nudge box 1 px (10 px)'],
       ['Delete', 'Delete box'],

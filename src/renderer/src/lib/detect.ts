@@ -1,5 +1,5 @@
-import type { Rect } from '../../../shared/types'
-import { fillHoles, floodMask } from './fill'
+import type { Block, BubbleShape, Rect } from '../../../shared/types'
+import { fillHoles, floodMask, type MaskResult } from './fill'
 
 const SIZE = 1024
 const CONF = 0.4
@@ -11,6 +11,8 @@ export interface DetectedRegion {
   /** Box to typeset into: the bubble interior when one was found, else the text box. */
   box: Rect
   inBubble: boolean
+  /** Outline of the bubble interior, so English can wrap to its shape. */
+  shape: BubbleShape | null
   vertical: boolean
   score: number
 }
@@ -84,10 +86,74 @@ function parseBoxes(blk: Float32Array, ratio: number, w: number, h: number): { r
 }
 
 /**
- * If the lettering sits in a light, enclosed bubble, return the bubble's inner rectangle
- * (so English has room), otherwise null.
+ * Row-by-row inside of a flood-filled bubble, inset from the outline so letters keep clear of it.
+ * Each row keeps its longest run, so a tail or a gap in the outline doesn't widen it.
  */
-function findBubble(img: ImageData, t: Rect): Rect | null {
+function shapeFromMask(m: MaskResult, W: number): BubbleShape | null {
+  const bw = m.maxX - m.minX + 1
+  const bh = m.maxY - m.minY + 1
+  const step = Math.max(1, Math.round(bh / 120))
+  const raw: [number, number][] = []
+  for (let y = m.minY; y <= m.maxY; y += step) {
+    let best: [number, number] = [0, 0]
+    let start = -1
+    for (let x = m.minX; x <= m.maxX + 1; x++) {
+      const on = x <= m.maxX && m.mask[y * W + x] === 1
+      if (on && start < 0) start = x
+      else if (!on && start >= 0) {
+        if (x - start > best[1] - best[0]) best = [start, x]
+        start = -1
+      }
+    }
+    raw.push(best)
+  }
+  // Inset: shrink every row and take the narrowest row within the inset above/below (a cheap erosion).
+  const inset = Math.max(3, Math.round(Math.min(bw, bh) * 0.05))
+  const k = Math.ceil(inset / step)
+  const spans = raw.map((_, i): [number, number] => {
+    let l = -Infinity
+    let r = Infinity
+    for (let j = i - k; j <= i + k; j++) {
+      const s = raw[j]
+      if (!s || s[1] - s[0] <= 0) return [0, 0]
+      l = Math.max(l, s[0])
+      r = Math.min(r, s[1])
+    }
+    l += inset
+    r -= inset
+    return r - l > 4 ? [Math.round(l), Math.round(r)] : [0, 0]
+  })
+  let a = 0
+  let b = spans.length - 1
+  while (a <= b && spans[a][1] <= spans[a][0]) a++
+  while (b >= a && spans[b][1] <= spans[b][0]) b--
+  if (b - a < 2) return null
+  return { y: m.minY + a * step, step, spans: spans.slice(a, b + 1) }
+}
+
+/** Bounding box of a bubble shape. */
+export function shapeBounds(s: BubbleShape): Rect {
+  let x0 = Infinity
+  let x1 = -Infinity
+  for (const [l, r] of s.spans) {
+    if (r <= l) continue
+    x0 = Math.min(x0, l)
+    x1 = Math.max(x1, r)
+  }
+  return { x: x0, y: s.y, w: x1 - x0, h: s.spans.length * s.step }
+}
+
+/** Does the bubble shape cover this point? */
+export function shapeContains(s: BubbleShape, x: number, y: number): boolean {
+  const span = s.spans[Math.floor((y - s.y) / s.step)]
+  return !!span && x >= span[0] && x <= span[1]
+}
+
+/**
+ * If the lettering sits in a light, enclosed bubble, return the bubble's inner rectangle
+ * (so English has room) and its outline, otherwise null.
+ */
+function findBubble(img: ImageData, t: Rect): { rect: Rect; shape: BubbleShape | null } | null {
   const { width: W, height: H, data } = img
   const lum = (x: number, y: number): number => {
     const i = (y * W + x) * 4
@@ -109,6 +175,7 @@ function findBubble(img: ImageData, t: Rect): Rect | null {
     if (m.count > t.w * t.h * 12 || bw > t.w * 4 + 80 || bh > t.h * 3 + 80) continue
     if (m.minX > t.x + 2 || m.minY > t.y + 2 || m.maxX < t.x + t.w - 2 || m.maxY < t.y + t.h - 2) continue
     fillHoles(m, W)
+    const shape = shapeFromMask(m, W)
     // Ellipse-ish bubbles: use the central ~78% so text keeps clear of the outline.
     const ix = bw * 0.11
     const iy = bh * 0.11
@@ -118,7 +185,39 @@ function findBubble(img: ImageData, t: Rect): Rect | null {
     const y0 = Math.min(r.y, t.y)
     const x1 = Math.max(r.x + r.w, t.x + t.w)
     const y1 = Math.max(r.y + r.h, t.y + t.h)
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+    return { rect: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, shape }
+  }
+  return null
+}
+
+/**
+ * Trace the bubble around a box after the fact (pages detected before outlines were kept, or boxes drawn by
+ * hand). Tries the lettering box first, then light seed points inside the box.
+ */
+export function traceBubble(img: ImageData, r: Rect, textRect?: Rect): BubbleShape | null {
+  for (const t of textRect ? [textRect, r] : [r]) {
+    const found = findBubble(img, t)
+    if (found?.shape) return found.shape
+  }
+  const { width: W, height: H, data } = img
+  const cx = r.x + r.w / 2
+  const cy = r.y + r.h / 2
+  for (let gy = 1; gy < 6; gy++) {
+    for (let gx = 1; gx < 6; gx++) {
+      const x = Math.round(r.x + (r.w * gx) / 6)
+      const y = Math.round(r.y + (r.h * gy) / 6)
+      if (x < 0 || y < 0 || x >= W || y >= H) continue
+      const i = (y * W + x) * 4
+      if ((data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000 < 200) continue
+      const m = floodMask(img, x, y, 40)
+      const bw = m.maxX - m.minX + 1
+      const bh = m.maxY - m.minY + 1
+      if (m.count > r.w * r.h * 6 || bw > r.w * 2.5 + 60 || bh > r.h * 2.5 + 60) continue
+      if (cx < m.minX || cx > m.maxX || cy < m.minY || cy > m.maxY) continue
+      fillHoles(m, W)
+      const shape = shapeFromMask(m, W)
+      if (shape && shapeContains(shape, cx, cy)) return shape
+    }
   }
   return null
 }
@@ -176,15 +275,35 @@ export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr'):
   const img = source.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h)
   const regions: DetectedRegion[] = parseBoxes(out.blk, ratio, w, h).map(({ r, score }) => {
     const bubble = findBubble(img, r)
+    // With an outline, the box covers the whole bubble interior; text is wrapped to the outline inside it.
+    const box = bubble?.shape ? shapeBounds(bubble.shape) : bubble?.rect ?? r
     return {
       text: round(r),
-      box: round(bubble ?? r),
+      box: round(box),
       inBubble: !!bubble,
+      shape: bubble?.shape ?? null,
       vertical: r.h > r.w * 1.2,
       score
     }
   })
   return { regions: readingOrder(regions, dir), mask }
+}
+
+const needsOutline = (b: Block): boolean => b.bubble === undefined && b.kind !== 'sfx' && !!b.textRect
+export const needsOutlines = (blocks: Block[]): boolean => blocks.some(needsOutline)
+
+/**
+ * Boxes detected before bubble outlines were kept: trace them once from the scan so text can wrap to the
+ * bubble. A box still over its bubble grows to the bubble's interior. Returns null when nothing changed.
+ */
+export function addBubbleOutlines(blocks: Block[], img: ImageData): Block[] | null {
+  if (!needsOutlines(blocks)) return null
+  return blocks.map((b) => {
+    if (!needsOutline(b)) return b
+    const shape = traceBubble(img, b, b.textRect)
+    if (!shape) return { ...b, bubble: null }
+    return shapeContains(shape, b.x + b.w / 2, b.y + b.h / 2) ? { ...b, ...round(shapeBounds(shape)), bubble: shape } : { ...b, bubble: shape }
+  })
 }
 
 /** manga-ocr input: grayscale crop resized to 224x224, normalized to -1..1. */

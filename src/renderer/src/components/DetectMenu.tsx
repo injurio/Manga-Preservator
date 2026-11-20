@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Play } from 'lucide-react'
 import { updateSettings, useStore } from '../store'
 import { setProject } from '../lib/session'
-import { maybeAutoDetect } from '../lib/autotext'
+import { applyToAllPages, maybeAutoDetect } from '../lib/autotext'
 
 /** Options for text detection, next to the Detect buttons. Project options are saved with the project. */
 export function DetectMenu() {
   const project = useStore((s) => s.project)!
   const settings = useStore((s) => s.settings)
+  const job = useStore((s) => s.job)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
@@ -50,7 +51,7 @@ export function DetectMenu() {
               <small>Runs in the background on all pages, including pages imported later. Pages you already worked on are never touched.</small>
             </span>
           </label>
-          <div className="menu-title">After detecting (all projects)</div>
+          <div className="menu-title">Steps (all projects)</div>
           <label className="menu-item">
             <input type="checkbox" checked={settings.autoOcr} onChange={(e) => updateSettings({ autoOcr: e.target.checked })} />
             <span>
@@ -58,12 +59,33 @@ export function DetectMenu() {
             </span>
           </label>
           <label className="menu-item">
+            <input type="checkbox" checked={settings.applyTranslate !== false} onChange={(e) => updateSettings({ applyTranslate: e.target.checked })} />
+            <span>
+              <b>Get translation suggestions</b>
+              <small>With Apply: for every box that has no English yet. Uses your translators (and their credits).</small>
+            </span>
+          </label>
+          <label className="menu-item">
             <input type="checkbox" checked={settings.autoClean} onChange={(e) => updateSettings({ autoClean: e.target.checked })} />
             <span>
               <b>Erase the original lettering</b>
-              <small>Current page only; uses the AI redraw on artwork when installed.</small>
+              <small>After Detect page: that page. With Apply: every page not cleaned yet. Uses the AI redraw on artwork when installed.</small>
             </span>
           </label>
+          <div className="menu-foot">
+            <button
+              className="btn primary"
+              disabled={!!job}
+              title="Detect pages without boxes, then run the ticked steps on every page. Finished work is skipped, so you can stop and apply again later."
+              onClick={() => {
+                setOpen(false)
+                void applyToAllPages({ detect: true, translate: settings.applyTranslate !== false, clean: settings.autoClean })
+              }}
+            >
+              <Play size={14} /> Apply to all pages
+            </button>
+            <small>Detects pages without boxes{settings.autoOcr ? ' and reads them' : ''}{settings.applyTranslate !== false ? ', translates' : ''}{settings.autoClean ? ', erases the lettering' : ''}. Finished work is skipped.</small>
+          </div>
         </div>
       )}
     </div>

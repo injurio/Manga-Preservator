@@ -22,7 +22,7 @@ import * as ai from './ai'
 import * as pageOps from './pages'
 import { setSecret } from './secrets'
 import { addToMemory } from './tm'
-import { setClaudeModel, testProvider, translatePage, translatorStatus } from './translate'
+import { listFlashModels, setClaudeModel, setFlashModel, testProvider, translatePage, translatorStatus } from './translate'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mp', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -221,13 +221,15 @@ function registerIpc(): void {
     projects.updateProjectSettings(id, { bubblesOnly: o?.bubblesOnly, autoDetect: o?.autoDetect })
   )
   h('translate:status', () => translatorStatus())
-  h('translate:setKey', async (name: 'anthropic' | 'deepl', key: string | null) => {
-    if (name !== 'anthropic' && name !== 'deepl') throw new Error('Unknown provider')
+  h('translate:setKey', async (name: 'anthropic' | 'deepl' | 'flash', key: string | null) => {
+    if (name !== 'anthropic' && name !== 'deepl' && name !== 'flash') throw new Error('Unknown provider')
     await setSecret(name, typeof key === 'string' && key.trim() ? key : null)
     return translatorStatus()
   })
   h('translate:setModel', (m: string) => setClaudeModel(String(m)))
-  h('translate:test', (p: 'claude' | 'deepl') => testProvider(p === 'deepl' ? 'deepl' : 'claude'))
+  h('translate:setFlashModel', (m: string) => setFlashModel(String(m)))
+  h('translate:flashModels', () => listFlashModels())
+  h('translate:test', (p: 'claude' | 'deepl' | 'flash') => testProvider(p === 'deepl' || p === 'flash' ? p : 'claude'))
   h('translate:page', (req: TranslateRequest) => translatePage(req))
   h('tm:add', (projectId: string, pairs: { source: string; translation: string }[]) =>
     addToMemory(assertId(projectId), Array.isArray(pairs) ? pairs : [])

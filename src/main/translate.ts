@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
-import type { Candidate, Project, TranslateRequest, TranslateResponse, TranslatorStatus } from '../shared/types'
+import type { Candidate, FlashModel, Project, TranslateRequest, TranslateResponse, TranslatorStatus } from '../shared/types'
 import { getSecret, hasSecret } from './secrets'
 import { isInstalled } from './models'
 import { translateOffline } from './mt'
@@ -16,10 +16,20 @@ export function setClaudeModel(m: string): void {
   if (/^claude-[a-z0-9.-]{3,60}$/.test(m)) claudeModel = m
 }
 
+// Flash AI (ai.flashright.xyz): an OpenAI-compatible chat API. Which models a key can use depends on the account.
+const FLASH_API = 'https://ai.flashright.xyz/api'
+let flashModel = 'gpt-6.2-sol-official'
+
+export function setFlashModel(m: string): void {
+  if (/^[A-Za-z0-9._:-]{1,80}$/.test(m)) flashModel = m
+}
+
 export async function translatorStatus(): Promise<TranslatorStatus> {
   return {
     claudeKey: await hasSecret('anthropic'),
     deeplKey: await hasSecret('deepl'),
+    flashKey: await hasSecret('flash'),
+    flashModel,
     claudeModel,
     offlineInstalled: await isInstalled('translator')
   }
@@ -64,11 +74,9 @@ function systemPrompt(p: Project): string {
   return lines.join('\n')
 }
 
-async function translateClaude(req: TranslateRequest, project: Project): Promise<Record<string, Candidate[]>> {
-  const apiKey = await getSecret('anthropic')
-  if (!apiKey) throw new Error('No Claude API key saved.')
-  const client = new Anthropic({ apiKey })
-  const payload = {
+/** What the LLM translators see: the boxes in reading order, plus the previous page for continuity. */
+function boxPayload(req: TranslateRequest): object {
+  return {
     previous_page: req.previous.slice(-30),
     boxes: req.items.map((i) => ({
       id: i.id,
@@ -80,6 +88,31 @@ async function translateClaude(req: TranslateRequest, project: Project): Promise
         : {})
     }))
   }
+}
+
+function toCandidates(
+  parsed: z.infer<typeof ResultSchema>,
+  req: TranslateRequest,
+  natural: 'claude' | 'flash',
+  literal: 'claude-literal' | 'flash-literal'
+): Record<string, Candidate[]> {
+  const out: Record<string, Candidate[]> = {}
+  for (const item of parsed.items) {
+    if (!req.items.some((i) => i.id === item.id) || !item.natural.trim()) continue
+    const note = item.note.trim() || undefined
+    out[item.id] = [{ source: natural, text: item.natural.trim(), note }]
+    if (item.literal.trim() && item.literal.trim() !== item.natural.trim()) {
+      out[item.id].push({ source: literal, text: item.literal.trim() })
+    }
+  }
+  return out
+}
+
+async function translateClaude(req: TranslateRequest, project: Project): Promise<Record<string, Candidate[]>> {
+  const apiKey = await getSecret('anthropic')
+  if (!apiKey) throw new Error('No Claude API key saved.')
+  const client = new Anthropic({ apiKey })
+  const payload = boxPayload(req)
   const content: Anthropic.Beta.BetaContentBlockParam[] = []
   if (req.pageImage) {
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: req.pageImage } })
@@ -103,16 +136,7 @@ async function translateClaude(req: TranslateRequest, project: Project): Promise
   if (response.stop_reason === 'max_tokens') throw new Error('Claude ran out of room on this page. Try fewer boxes at once.')
   const parsed = response.parsed_output
   if (!parsed) throw new Error('Claude returned an unreadable answer.')
-  const out: Record<string, Candidate[]> = {}
-  for (const item of parsed.items) {
-    if (!req.items.some((i) => i.id === item.id)) continue
-    const note = item.note.trim() || undefined
-    out[item.id] = [{ source: 'claude', text: item.natural.trim(), note }]
-    if (item.literal.trim() && item.literal.trim() !== item.natural.trim()) {
-      out[item.id].push({ source: 'claude-literal', text: item.literal.trim() })
-    }
-  }
-  return out
+  return toCandidates(parsed, req, 'claude', 'claude-literal')
 }
 
 function describeClaudeError(err: unknown): string {
@@ -122,6 +146,114 @@ function describeClaudeError(err: unknown): string {
   if (err instanceof Anthropic.APIConnectionError) return 'Claude: could not connect. Check your internet connection.'
   if (err instanceof Anthropic.APIError) return `Claude: API error ${err.status ?? ''} ${err.message}`
   return 'Claude: ' + (err instanceof Error ? err.message : String(err))
+}
+
+// ---------- Flash AI (OpenAI-compatible) ----------
+async function flashFetch(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<Response> {
+  const key = await getSecret('flash')
+  if (!key) throw new Error('No Flash AI key saved.')
+  let res: Response
+  try {
+    res = await fetch(FLASH_API + path, {
+      ...init,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+  } catch (e) {
+    if (e instanceof Error && e.name === 'TimeoutError') throw new Error('Flash AI: no answer in time. Try again, or pick a faster model.')
+    throw new Error('Flash AI: could not connect. Check your internet connection.')
+  }
+  if (res.ok) return res
+  let code = ''
+  let message = ''
+  try {
+    const body = (await res.json()) as { error?: { code?: string; message?: string } }
+    code = body.error?.code ?? ''
+    message = body.error?.message ?? ''
+  } catch {
+    /* not JSON */
+  }
+  if (res.status === 401) throw new Error('Flash AI: the API key was rejected.')
+  if (res.status === 402)
+    throw new Error(code === 'key_quota_exceeded' ? 'Flash AI: this key reached its credit limit.' : 'Flash AI: not enough credits. Top up at ai.flashright.xyz.')
+  if (res.status === 404) throw new Error(`Flash AI: model "${flashModel}" is not available for this key. Pick another model.`)
+  if (res.status === 429) throw new Error('Flash AI: rate limited. Wait a moment and try again.')
+  throw new Error(`Flash AI: error ${res.status}${message ? ' ' + message : ''}`)
+}
+
+export async function listFlashModels(): Promise<FlashModel[]> {
+  const res = await flashFetch('/llm/v1/models')
+  const body = (await res.json()) as {
+    data: { id: string; name?: string; vision?: boolean; text_only?: boolean; pricing?: { input_per_million?: number; output_per_million?: number } }[]
+  }
+  return body.data.map((m) => ({
+    id: m.id,
+    name: m.name || m.id,
+    vision: !!m.vision && !m.text_only,
+    input: m.pricing?.input_per_million ?? 0,
+    output: m.pricing?.output_per_million ?? 0
+  }))
+}
+
+/** JSON Schema twin of ResultSchema, for OpenAI-style structured output. */
+const RESULT_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['items'],
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'natural', 'literal', 'note'],
+        properties: { id: { type: 'string' }, natural: { type: 'string' }, literal: { type: 'string' }, note: { type: 'string' } }
+      }
+    }
+  }
+}
+
+async function translateFlash(req: TranslateRequest, project: Project): Promise<Record<string, Candidate[]>> {
+  const models = await listFlashModels().catch(() => [] as FlashModel[])
+  const model = models.find((m) => m.id === flashModel)
+  if (models.length && !model) throw new Error(`Flash AI: model "${flashModel}" is not available for this key. Pick another model.`)
+  const text = 'Translate the text boxes on this manga page.\n\n' + JSON.stringify(boxPayload(req), null, 1)
+  // Vision models get the numbered page image, like Claude does.
+  const content =
+    req.pageImage && model?.vision
+      ? [
+          { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + req.pageImage } },
+          { type: 'text', text }
+        ]
+      : text
+  const res = await flashFetch(
+    '/llm/v1/chat/completions',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        model: flashModel,
+        reasoning_effort: 'medium',
+        messages: [
+          { role: 'system', content: systemPrompt(project) },
+          { role: 'user', content }
+        ],
+        response_format: { type: 'json_schema', json_schema: { name: 'translations', strict: true, schema: RESULT_JSON_SCHEMA } }
+      })
+    },
+    300000
+  )
+  const body = (await res.json()) as { choices?: { message?: { content?: string | null; refusal?: string | null }; finish_reason?: string }[] }
+  const choice = body.choices?.[0]
+  if (choice?.message?.refusal) throw new Error('Flash AI: the model declined to translate this page.')
+  if (choice?.finish_reason === 'length') throw new Error('Flash AI: the answer was cut off. Try fewer boxes at once.')
+  let parsed: z.infer<typeof ResultSchema>
+  try {
+    const raw = (choice?.message?.content ?? '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')
+    parsed = ResultSchema.parse(JSON.parse(raw))
+  } catch {
+    throw new Error('Flash AI: the model returned an unreadable answer.')
+  }
+  return toCandidates(parsed, req, 'flash', 'flash-literal')
 }
 
 // ---------- DeepL ----------
@@ -176,6 +308,13 @@ export async function translatePage(req: TranslateRequest): Promise<TranslateRes
         .catch((e) => void errors.push(describeClaudeError(e)))
     )
   }
+  if (req.providers.includes('flash')) {
+    jobs.push(
+      translateFlash(req, project)
+        .then((r) => Object.entries(r).forEach(([id, c]) => add(id, c)))
+        .catch((e) => void errors.push(e instanceof Error ? e.message : String(e)))
+    )
+  }
   if (req.providers.includes('deepl')) {
     jobs.push(
       translateDeepL(req)
@@ -194,14 +333,22 @@ export async function translatePage(req: TranslateRequest): Promise<TranslateRes
     )
   }
   await Promise.all(jobs)
-  // Stable order: memory, Claude, DeepL, offline.
-  const rank: Record<Candidate['source'], number> = { memory: 0, claude: 1, 'claude-literal': 2, deepl: 3, offline: 4 }
+  // Stable order: memory, Claude, Flash AI, DeepL, offline.
+  const rank: Record<Candidate['source'], number> = { memory: 0, claude: 1, 'claude-literal': 2, flash: 3, 'flash-literal': 4, deepl: 5, offline: 6 }
   for (const id of Object.keys(candidates)) candidates[id].sort((a, b) => rank[a.source] - rank[b.source])
   return { candidates, errors }
 }
 
 /** Cheap call to check a key works, without translating anything. */
-export async function testProvider(p: 'claude' | 'deepl'): Promise<string> {
+export async function testProvider(p: 'claude' | 'deepl' | 'flash'): Promise<string> {
+  if (p === 'flash') {
+    const bal = (await (await flashFetch('/v1/balance')).json()) as { credits?: number }
+    const models = await listFlashModels()
+    const m = models.find((x) => x.id === flashModel)
+    const credits = typeof bal.credits === 'number' ? `${bal.credits.toLocaleString('en-US', { maximumFractionDigits: 2 })} credits left. ` : ''
+    if (!m) return `Connected. ${credits}Model "${flashModel}" is not available for this key; pick one of the ${models.length} listed.`
+    return `Connected. ${credits}${m.name} is available${m.vision ? ' and can see the page image' : ''}.`
+  }
   if (p === 'claude') {
     const apiKey = await getSecret('anthropic')
     if (!apiKey) throw new Error('No key saved.')

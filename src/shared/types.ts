@@ -35,6 +35,18 @@ export interface TextStyle {
   path?: TextPath
   /** -100..100: bend of the arc / height of the wave / steepness of the stairs. */
   curve?: number
+  /** Wrap text to the speech bubble's outline (default when the bubble is known) or to the plain rectangle. */
+  fit?: 'bubble' | 'box'
+}
+
+/**
+ * Inside of a speech bubble, row by row, in page pixels, already inset from the outline:
+ * row i covers y + i*step and spans[i] = [left, right] ([0, 0] = no room on that row).
+ */
+export interface BubbleShape {
+  y: number
+  step: number
+  spans: [number, number][]
 }
 
 export type TextPath = 'straight' | 'arc' | 'wave' | 'stack' | 'stairs'
@@ -54,6 +66,8 @@ export interface Block {
   style: TextStyle
   /** Tight box around the original lettering (from the detector), used for OCR and cleaning. */
   textRect?: Rect
+  /** Outline of the speech bubble the box sits in (null = looked, none found). Text wraps to it. */
+  bubble?: BubbleShape | null
   /** Machine / memory suggestions. Never printed; the user picks, edits and confirms. */
   candidates?: Candidate[]
 }
@@ -155,7 +169,7 @@ export interface DetectOutput {
   seg: Uint8Array
 }
 
-export type CandidateSource = 'claude' | 'claude-literal' | 'deepl' | 'offline' | 'memory'
+export type CandidateSource = 'claude' | 'claude-literal' | 'flash' | 'flash-literal' | 'deepl' | 'offline' | 'memory'
 
 export interface Candidate {
   source: CandidateSource
@@ -172,7 +186,7 @@ export interface GlossaryEntry {
   note?: string
 }
 
-export type Provider = 'claude' | 'deepl' | 'offline'
+export type Provider = 'claude' | 'flash' | 'deepl' | 'offline'
 
 export interface TranslateItem {
   id: string
@@ -190,7 +204,7 @@ export interface TranslateRequest {
   items: TranslateItem[]
   /** Confirmed lines from the previous page, oldest first, for continuity. */
   previous: { source: string; translation: string }[]
-  /** JPEG of the page with numbered boxes (base64, no prefix); only sent to Claude when enabled. */
+  /** JPEG of the page with numbered boxes (base64, no prefix); sent to Claude / Flash AI vision models when enabled. */
   pageImage?: string
 }
 
@@ -199,9 +213,21 @@ export interface TranslateResponse {
   errors: string[]
 }
 
+/** A chat model offered by Flash AI (ai.flashright.xyz) for the saved key. */
+export interface FlashModel {
+  id: string
+  name: string
+  vision: boolean
+  /** Credits per million tokens. */
+  input: number
+  output: number
+}
+
 export interface TranslatorStatus {
   claudeKey: boolean
   deeplKey: boolean
   claudeModel: string
+  flashKey: boolean
+  flashModel: string
   offlineInstalled: boolean
 }

@@ -410,6 +410,12 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-name-input {
+  font-weight: 600;
+  font-size: 14px;
+  padding: 3px 6px;
+  width: 100%;
+}
 .card-actions {
   display: flex;
   justify-content: flex-end;
@@ -1082,7 +1088,11 @@ kbd {
 .candidate.src-memory {
   border-left-color: var(--ok);
 }
-.candidate.src-claude-literal {
+.candidate.src-flash {
+  border-left-color: #b07de0;
+}
+.candidate.src-claude-literal,
+.candidate.src-flash-literal {
   border-left-color: var(--muted);
 }
 .candidate.src-deepl {
@@ -1258,4 +1268,21 @@ kbd {
   .topbar .btn.ai-status.missing .lbl {
     display: inline;
   }
+}
+
+.menu-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.menu-foot .btn {
+  justify-content: center;
+}
+.menu-foot small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
 }

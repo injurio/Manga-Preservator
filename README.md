@@ -41,15 +41,20 @@ npm run dist:linux # Linux AppImage (build on Linux)
    using the detector's text mask. You can still draw boxes by hand with the Text box tool (T), e.g. for SFX.
    The ⌄ menu next to *All pages* has per-project options: **Speech bubbles only** (skip captions and text on
    artwork) and **Detect every page automatically** (runs in the background, including pages imported later).
+   Its **Apply to all pages** button runs the whole pipeline in one go: detect pages without boxes, read the Japanese,
+   get translation suggestions and erase the lettering, each as ticked. Finished work is skipped, so you can stop and apply
+   again later; confirming the English stays with you.
 4. **Clean**: the Bubble cleaner (W) wipes a bubble's lettering in one click. Fill (G), Brush (B),
    Restore (E) and Clone (S, Alt+click for the source) handle the rest. The **AI redraw** brush (R)
    repaints whatever you paint over (sound effects, text on artwork, watermarks) from its surroundings;
    *Clean text* uses it automatically for boxes over artwork. Hold `\` to compare with the original.
 5. **Translate**: *Suggest* (L) asks your translators for every unconfirmed box. Each box shows the
-   suggestions (memory, Claude natural + literal, DeepL, offline); click *Use*, edit, then Ctrl+Enter to
+   suggestions (memory, Claude or Flash AI natural + literal, DeepL, offline); click *Use*, edit, then Ctrl+Enter to
    confirm. Nothing counts until you confirm it. *Next* (N) jumps to the next unconfirmed box across pages.
    Translator notes are kept but never printed.
-6. **Letter**: auto-fit, fonts (add your own .ttf/.otf), outline + outer outline, rotation, slant, letter
+6. **Letter**: text in speech bubbles follows the bubble's outline (short lines at the top and bottom, wide in
+   the middle; *Shape: Bubble / Box* per box). Auto-fit keeps words whole, breaks after hyphens, and only hyphenates a long
+   word at a syllable-like point when that makes the text clearly bigger. Also: auto-fit, fonts (add your own .ttf/.otf), outline + outer outline, rotation, slant, letter
    spacing, ALL CAPS, alignment. SFX boxes get an *SFX look* preset, or *Subtitle instead* to keep the
    original art with a small English caption underneath. **Match original** reads the original SFX's slope,
    direction and curve and arranges the English the same way (Line, Arc, Wave, Stack, Stairs); suggestions for
@@ -88,7 +93,7 @@ CPU by default; *GPU if available* uses DirectML on Windows (any AMD/Intel/NVIDI
 ## Translators
 
 Set up with the **AI** button in the top bar or on the home screen: paste any key and the app recognises whether it
-is for Claude or DeepL, saves it encrypted and tests it. Any Claude model ID can be used. On offline PCs, AI
+is for Claude, Flash AI or DeepL, saves it encrypted and tests it. Any Claude model ID can be used. On offline PCs, AI
 model files can be imported from disk (AI models → *Import model files*). All translators are optional;
 suggestions are hints only.
 
@@ -96,6 +101,7 @@ suggestions are hints only.
 |---|---|---|
 | Translation memory | nothing | every confirmed line, reused when the same Japanese returns |
 | Claude | your Anthropic API key | sees the whole page (optionally the image with numbered boxes), the glossary, your style guide and the previous page; returns a natural and a literal version plus notes on puns and references |
+| Flash AI | a Flash AI key (fr_…) from ai.flashright.xyz | OpenAI-compatible chat models (GPT etc.) paid with Flash AI credits; same prompt, glossary and natural + literal output as Claude; vision models also see the page image. Pick the model in the Translators tab (the list comes from your key) |
 | DeepL | your DeepL API key (free plan available) | sentence-level MT with page context |
 | Offline (opus-mt-ja-en) | ~114 MB download | free and private, rough quality |
 

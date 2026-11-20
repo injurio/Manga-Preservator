@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BookA, CheckCircle2, KeyRound, Plus, Trash2, X } from 'lucide-react'
-import type { GlossaryEntry, TranslatorStatus } from '../../../shared/types'
+import type { FlashModel, GlossaryEntry, TranslatorStatus } from '../../../shared/types'
 import { set, toast, updateSettings, useStore } from '../store'
 import { setProject } from '../lib/session'
 
@@ -45,7 +45,12 @@ export function TranslationDialog() {
   )
 }
 
-function KeyField({ name, label, has, onChange }: { name: 'anthropic' | 'deepl'; label: string; has: boolean; onChange: (s: TranslatorStatus) => void }) {
+type KeyName = 'anthropic' | 'deepl' | 'flash'
+const testName = (k: KeyName): 'claude' | 'deepl' | 'flash' => (k === 'anthropic' ? 'claude' : k)
+const KEY_LABEL: Record<KeyName, string> = { anthropic: 'Claude', deepl: 'DeepL', flash: 'Flash AI' }
+const errText = (e: unknown): string => String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, '')
+
+function KeyField({ name, label, has, onChange }: { name: KeyName; label: string; has: boolean; onChange: (s: TranslatorStatus) => void }) {
   const [value, setValue] = useState('')
   const [msg, setMsg] = useState<string | null>(null)
   const save = async (): Promise<void> => {
@@ -56,9 +61,9 @@ function KeyField({ name, label, has, onChange }: { name: 'anthropic' | 'deepl';
   const test = async (): Promise<void> => {
     setMsg('Testing…')
     try {
-      setMsg(await window.api.testTranslator(name === 'anthropic' ? 'claude' : 'deepl'))
+      setMsg(await window.api.testTranslator(testName(name)))
     } catch (e) {
-      setMsg(String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, ''))
+      setMsg(errText(e))
     }
   }
   return (
@@ -107,8 +112,9 @@ function KeyField({ name, label, has, onChange }: { name: 'anthropic' | 'deepl';
 }
 
 /** Which service an API key belongs to, from its format. */
-function keyKind(k: string): 'anthropic' | 'deepl' | null {
+function keyKind(k: string): KeyName | null {
   const t = k.trim()
+  if (/^fr_[A-Za-z0-9]{24,}$/.test(t)) return 'flash'
   if (/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(t)) return 'anthropic'
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:fx)?$/i.test(t)) return 'deepl'
   return null
@@ -122,17 +128,17 @@ function QuickKey({ onChange }: { onChange: (s: TranslatorStatus) => void }) {
   const save = async (raw: string): Promise<void> => {
     const k = keyKind(raw)
     if (!k) {
-      setMsg("That doesn't look like an Anthropic (sk-ant-…) or DeepL key.")
+      setMsg("That doesn't look like a Claude (sk-ant-…), Flash AI (fr_…) or DeepL key.")
       return
     }
     onChange(await window.api.setApiKey(k, raw.trim()))
     setValue('')
-    const name = k === 'anthropic' ? 'Claude' : 'DeepL'
+    const name = KEY_LABEL[k]
     setMsg(`${name} key saved. Testing…`)
     try {
-      setMsg(`${name}: ${await window.api.testTranslator(k === 'anthropic' ? 'claude' : 'deepl')}`)
+      setMsg(`${name}: ${await window.api.testTranslator(testName(k))}`)
     } catch (e) {
-      setMsg(String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, ''))
+      setMsg(errText(e))
     }
   }
   return (
@@ -143,7 +149,7 @@ function QuickKey({ onChange }: { onChange: (s: TranslatorStatus) => void }) {
           className="input grow"
           type="password"
           autoComplete="off"
-          placeholder="Paste a Claude (sk-ant-…) or DeepL key here"
+          placeholder="Paste a Claude (sk-ant-…), Flash AI (fr_…) or DeepL key here"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && void save(value)}
@@ -162,11 +168,12 @@ function QuickKey({ onChange }: { onChange: (s: TranslatorStatus) => void }) {
           Paste
         </button>
         <button className="btn small primary" disabled={!kind} onClick={() => void save(value)}>
-          {kind === 'anthropic' ? 'Save Claude key' : kind === 'deepl' ? 'Save DeepL key' : 'Save'}
+          {kind ? `Save ${KEY_LABEL[kind]} key` : 'Save'}
         </button>
       </div>
       <span className="muted small">
-        {msg ?? 'Get one at console.anthropic.com (Claude, pay per use) or deepl.com/pro-api (DeepL, free plan available). Keys are encrypted on this PC.'}
+        {msg ??
+          'Get one at console.anthropic.com (Claude, pay per use), ai.flashright.xyz (Flash AI, credits) or deepl.com/pro-api (DeepL, free plan available). Keys are encrypted on this PC.'}
       </span>
     </div>
   )
@@ -180,7 +187,7 @@ function TranslatorsTab() {
   }, [])
   if (!st) return null
   const toggle = (k: keyof typeof settings.translators): void =>
-    updateSettings({ translators: { ...settings.translators, [k]: !settings.translators[k] } })
+    updateSettings({ translators: { ...settings.translators, [k]: !(settings.translators[k] ?? true) } })
 
   return (
     <div className="col gap">
@@ -230,12 +237,23 @@ function TranslatorsTab() {
           )}
           <label className="opt">
             <input type="checkbox" checked={settings.sendPageImage} onChange={(e) => updateSettings({ sendPageImage: e.target.checked })} /> Send the
-            page image so Claude can see who is speaking
+            page image so Claude (and Flash AI vision models) can see who is speaking
           </label>
         </div>
         <span className="muted small">
           Uses your own key from console.anthropic.com (pay per use). Page text, and the image if enabled, are sent to Anthropic.
         </span>
+      </div>
+
+      <div className="provider">
+        <label className="row">
+          <input type="checkbox" checked={settings.translators.flash !== false} onChange={() => toggle('flash')} />
+          <strong>Flash AI</strong>
+          <span className="muted small">GPT and other chat models through ai.flashright.xyz, paid with Flash AI credits. Same natural + literal suggestions as Claude.</span>
+        </label>
+        <KeyField name="flash" label="Flash AI" has={st.flashKey} onChange={setSt} />
+        {st.flashKey && <FlashModelPicker />}
+        <span className="muted small">Page text, and the image if enabled and the model supports it, are sent to ai.flashright.xyz.</span>
       </div>
 
       <div className="provider">
@@ -270,6 +288,49 @@ function TranslatorsTab() {
         <input type="checkbox" checked={settings.prefillFirst} onChange={(e) => updateSettings({ prefillFirst: e.target.checked })} /> Pre-fill empty
         English fields with the first suggestion (still needs your confirmation)
       </label>
+    </div>
+  )
+}
+
+/** Models come from the Flash AI account, so the list is fetched live for the saved key. */
+function FlashModelPicker() {
+  const model = useStore((s) => s.settings.flashModel)
+  const [models, setModels] = useState<FlashModel[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    window.api
+      .flashModels()
+      .then((list) => {
+        setModels(list)
+        // Keys can be limited to a pool: switch to an available model if the saved one isn't offered.
+        if (list.length && !list.some((m) => m.id === model)) {
+          const pick = list.find((m) => m.id === 'gpt-6.2-sol-official') ?? list[0]
+          updateSettings({ flashModel: pick.id })
+          void window.api.setFlashModel(pick.id)
+        }
+      })
+      .catch((e) => setErr(errText(e)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  if (err) return <span className="muted small">Could not load models: {err}</span>
+  if (!models) return <span className="muted small">Loading models…</span>
+  return (
+    <div className="row wrap">
+      <select
+        className="input small"
+        value={model}
+        onChange={(e) => {
+          updateSettings({ flashModel: e.target.value })
+          void window.api.setFlashModel(e.target.value)
+        }}
+      >
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+            {m.vision ? ' · sees images' : ''} · {m.input}/{m.output} credits per 1M tokens
+          </option>
+        ))}
+      </select>
     </div>
   )
 }

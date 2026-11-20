@@ -15,7 +15,7 @@ export function AiStatus() {
   }, [dialog])
 
   if (!st) return null
-  const on = [want.claude && st.claudeKey && 'Claude', want.deepl && st.deeplKey && 'DeepL', want.offline && st.offlineInstalled && 'Offline'].filter(
+  const on = [want.claude && st.claudeKey && 'Claude', want.flash !== false && st.flashKey && 'Flash AI', want.deepl && st.deeplKey && 'DeepL', want.offline && st.offlineInstalled && 'Offline'].filter(
     Boolean
   ) as string[]
   const label = on.length ? on.join(' · ') : 'Set up AI'

@@ -13,6 +13,7 @@ import {
   Redo2,
   ScanText,
   Languages,
+  BookCopy,
   BookA,
   ListChecks,
   Layers,
@@ -46,7 +47,7 @@ import { JobBar } from './JobBar'
 import { cleanText, detectAllPages, detectCurrentPage, maybeAutoDetect } from '../lib/autotext'
 import { DetectMenu } from './DetectMenu'
 import { AiStatus } from './AiStatus'
-import { nextUnconfirmed, suggest } from '../lib/translate'
+import { nextUnconfirmed, suggest, suggestAllPages } from '../lib/translate'
 import { warmRedraw } from '../lib/redraw'
 import { handleImportResult } from '../lib/importing'
 
@@ -118,7 +119,7 @@ export function Editor() {
       if (TOOL_KEYS[k] && !e.repeat) return set({ tool: TOOL_KEYS[k] })
       if (k === 'd' && !e.repeat) return void detectCurrentPage()
       if (k === 'n' && !e.repeat) return void nextUnconfirmed()
-      if (k === 'l' && !e.repeat) return void suggest()
+      if (k === 'l' && !e.repeat) return void (e.shiftKey ? suggestAllPages() : suggest())
       if (k === '[') return set({ brushSize: Math.max(1, Math.round(get().brushSize / 1.2)) })
       if (k === ']') return set({ brushSize: Math.min(500, Math.round(get().brushSize * 1.2) + 1) })
       if (k === 'pagedown' || k === '.') return e.preventDefault(), pageStep(1)
@@ -239,6 +240,14 @@ export function Editor() {
           onClick={() => void suggest()}
         >
           <Languages size={15} /><span className="lbl">Suggest</span>
+        </button>
+        <button
+          className="btn"
+          title="Get suggestions for every page, in order (Shift+L). Skips boxes that already have English or suggestions, so you can stop and continue later."
+          disabled={!pageId || !!job}
+          onClick={() => void suggestAllPages()}
+        >
+          <BookCopy size={15} /><span className="lbl">Suggest all</span>
         </button>
         <button className="btn" title="Jump to the next box that isn't confirmed yet, across pages (N)" disabled={!pageId} onClick={() => void nextUnconfirmed()}>
           <ListChecks size={15} /><span className="lbl">Next</span>

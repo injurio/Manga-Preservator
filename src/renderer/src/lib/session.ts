@@ -1,6 +1,7 @@
 import { DEFAULT_STYLE, type Block, type Project, type TextStyle } from '../../../shared/types'
 import { get, set, toast } from '../store'
 import { engine, preparePage, type CleanPatch } from './engine'
+import { addBubbleOutlines, needsOutlines } from './detect'
 
 type Entry =
   | { kind: 'blocks'; before: Block[]; after: Block[]; key?: string; time: number }
@@ -118,20 +119,28 @@ export async function openPage(pageId: string): Promise<void> {
     engine.apply(prepared)
     undoStack = []
     redoStack = []
+    const traced = withBubbleOutlines(prepared.data.blocks)
     set({
       pageId,
-      blocks: prepared.data.blocks,
+      blocks: traced ?? prepared.data.blocks,
       selectedId: null,
       saveState: 'saved',
       maskPending: false,
       fitTick: get().fitTick + 1
     })
     bumpHistory()
+    if (traced) markDirty('data')
   } catch (err) {
     toast('Could not load page: ' + String(err), { kind: 'error' })
   } finally {
     if (token === loadToken) set({ loading: false })
   }
+}
+
+/** Pages detected before bubble outlines were kept get them traced once, from the scan shown. */
+function withBubbleOutlines(blocks: Block[]): Block[] | null {
+  if (!engine.ready || !engine.base || !needsOutlines(blocks)) return null
+  return addBubbleOutlines(blocks, engine.base.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, engine.width, engine.height))
 }
 
 export function pageStep(delta: number): void {

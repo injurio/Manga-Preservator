@@ -28,6 +28,7 @@ export function App() {
     void loadUserFonts()
     void window.api.setAccelerator(useStore.getState().settings.accelerator)
     void window.api.setClaudeModel(useStore.getState().settings.claudeModel)
+    void window.api.setFlashModel(useStore.getState().settings.flashModel)
     // Never let a stray drop navigate the window; drop zones handle files explicitly.
     const stop = (e: DragEvent): void => e.preventDefault()
     window.addEventListener('dragover', stop)

@@ -7,7 +7,7 @@ import { join } from 'path'
  * and only ever decrypted in the main process. The UI can set or clear a key and ask whether one exists,
  * but can never read it back.
  */
-export type SecretName = 'anthropic' | 'deepl'
+export type SecretName = 'anthropic' | 'deepl' | 'flash'
 
 const file = (): string => join(app.getPath('userData'), 'secrets.json')
 

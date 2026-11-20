@@ -11,6 +11,8 @@ export function Home() {
   const projects = useStore((s) => s.projects)
   const [name, setName] = useState('')
   const [dragOver, setDragOver] = useState(false)
+  // Inline rename (Electron has no window.prompt).
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null)
 
   const create = async (): Promise<void> => {
     const p = await window.api.createProject(name || 'Untitled')
@@ -31,11 +33,16 @@ export function Home() {
     await handleImportResult(res.project, res.result, ` into "${p.name}"`)
   }
 
-  const rename = async (id: string, current: string): Promise<void> => {
-    const next = window.prompt('Rename project', current)
-    if (next && next.trim()) {
-      await window.api.renameProject(id, next)
+  const commitRename = async (): Promise<void> => {
+    const e = editing
+    setEditing(null)
+    const cur = projects.find((p) => p.id === e?.id)
+    if (!e || !cur || !e.name.trim() || e.name.trim() === cur.name) return
+    try {
+      await window.api.renameProject(e.id, e.name)
       await refreshProjects()
+    } catch (err) {
+      toast('Could not rename: ' + (err instanceof Error ? err.message : String(err)), { kind: 'error' })
     }
   }
 
@@ -107,7 +114,25 @@ export function Home() {
           {projects.map((p) => (
             <div key={p.id} className="project-card" onClick={() => void openProject(p.id)}>
               {p.coverPageId ? <img className="cover" src={`mp://thumb/${p.id}/${p.coverPageId}`} alt="" loading="lazy" /> : <div className="cover placeholder" />}
-              <div className="project-name">{p.name}</div>
+              {editing?.id === p.id ? (
+                <input
+                  className="input project-name-input"
+                  autoFocus
+                  maxLength={120}
+                  value={editing.name}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => setEditing({ id: p.id, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    e.stopPropagation()
+                    if (e.key === 'Enter') void commitRename()
+                    if (e.key === 'Escape') setEditing(null)
+                  }}
+                  onBlur={() => void commitRename()}
+                />
+              ) : (
+                <div className="project-name">{p.name}</div>
+              )}
               <div className="muted small">
                 {p.pageCount} page{p.pageCount === 1 ? '' : 's'} · {p.doneCount} done
               </div>
@@ -116,7 +141,7 @@ export function Home() {
               </div>
               <div className="muted small">Edited {new Date(p.updatedAt).toLocaleString()}</div>
               <div className="card-actions" onClick={(e) => e.stopPropagation()}>
-                <button className="icon-btn" title="Rename" onClick={() => void rename(p.id, p.name)}>
+                <button className="icon-btn" title="Rename" onClick={() => setEditing({ id: p.id, name: p.name })}>
                   <Pencil size={15} />
                 </button>
                 <button className="icon-btn" title="Open folder" onClick={() => void window.api.openProjectFolder(p.id)}>

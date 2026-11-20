@@ -5,6 +5,7 @@ import { analyzeSfx, maxLetters } from '../lib/sfxfit'
 import { get, set, toast, useStore } from '../store'
 import { commitBlocks, commitClean, deleteBlock, setProject, updateBlock, updateBlockStyle } from '../lib/session'
 import { engine } from '../lib/engine'
+import { shapeBounds, shapeContains, traceBubble } from '../lib/detect'
 import { PRESET_FONTS } from '../lib/text'
 import { addFonts } from '../lib/fonts'
 import { cleanText, ocrBlock } from '../lib/autotext'
@@ -286,6 +287,18 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
             AA
           </button>
         </div>
+        <div className="segmented" title="Wrap the text to the speech bubble's outline, or to the plain rectangle">
+          <button
+            className={block.bubble && st.fit !== 'box' ? 'active' : ''}
+            onClick={() => fitToBubble(block)}
+            title="Fit to bubble: lines follow the bubble's outline (short at the top and bottom, wide in the middle)"
+          >
+            Bubble
+          </button>
+          <button className={!block.bubble || st.fit === 'box' ? 'active' : ''} onClick={() => style({ fit: 'box' })} title="Fit to the rectangle">
+            Box
+          </button>
+        </div>
         <div className="segmented">
           {(['left', 'center', 'right'] as const).map((a) => (
             <button key={a} className={st.align === a ? 'active' : ''} onClick={() => style({ align: a })} title={`Align ${a}`}>
@@ -502,4 +515,25 @@ function SfxTools({ block }: { block: Block }) {
       </span>
     </div>
   )
+}
+
+/** Switch a box to bubble fitting, tracing the bubble around it first if it isn't known yet. */
+function fitToBubble(block: Block): void {
+  let shape = block.bubble
+  if (!shape) {
+    if (!engine.ready || !engine.base) return
+    const img = engine.base.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, engine.width, engine.height)
+    shape = traceBubble(img, block, block.textRect)
+    if (!shape) {
+      toast('No enclosed speech bubble found around this box. Move the box over the bubble and try again.')
+      return
+    }
+  }
+  const grow = !block.bubble && shapeContains(shape, block.x + block.w / 2, block.y + block.h / 2)
+  const r = shapeBounds(shape)
+  updateBlock(block.id, {
+    bubble: shape,
+    style: { ...block.style, fit: 'bubble' },
+    ...(grow ? { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) } : {})
+  })
 }

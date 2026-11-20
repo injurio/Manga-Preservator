@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
+import type { FlashModel, ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -58,9 +58,11 @@ const api = {
   setTranslation: (id: string, patch: { glossary?: GlossaryEntry[]; guide?: string; honorifics?: 'keep' | 'drop' }) =>
     invoke<Project>('projects:setTranslation', id, patch),
   translatorStatus: () => invoke<TranslatorStatus>('translate:status'),
-  setApiKey: (name: 'anthropic' | 'deepl', key: string | null) => invoke<TranslatorStatus>('translate:setKey', name, key),
+  setApiKey: (name: 'anthropic' | 'deepl' | 'flash', key: string | null) => invoke<TranslatorStatus>('translate:setKey', name, key),
   setClaudeModel: (m: string) => invoke<void>('translate:setModel', m),
-  testTranslator: (p: 'claude' | 'deepl') => invoke<string>('translate:test', p),
+  testTranslator: (p: 'claude' | 'deepl' | 'flash') => invoke<string>('translate:test', p),
+  setFlashModel: (m: string) => invoke<void>('translate:setFlashModel', m),
+  flashModels: () => invoke<FlashModel[]>('translate:flashModels'),
   translatePage: (req: TranslateRequest) => invoke<TranslateResponse>('translate:page', req),
   addToMemory: (projectId: string, pairs: { source: string; translation: string }[]) => invoke<void>('tm:add', projectId, pairs),
 
