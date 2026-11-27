@@ -1,7 +1,7 @@
 {
   "name": "manga-preservator",
   "productName": "MangaPreservator",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Clean, translate and typeset scanned manga pages, with human-confirmed translations.",
   "main": "./out/main/index.js",
   "license": "MIT",
