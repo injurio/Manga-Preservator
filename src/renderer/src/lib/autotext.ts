@@ -40,10 +40,10 @@ export function cancelJob(): void {
 function regionToBlock(r: DetectedRegion): Block {
   return {
     id: newBlockId(),
-    kind: r.inBubble ? 'bubble' : 'caption',
+    kind: r.sfx ? 'sfx' : r.inBubble ? 'bubble' : 'caption',
     ...r.box,
     textRect: r.text,
-    bubble: r.shape,
+    bubble: r.sfx ? null : r.shape,
     source: '',
     translation: '',
     status: 'untranslated',
@@ -56,6 +56,9 @@ function regionToBlock(r: DetectedRegion): Block {
 function keepWanted(regions: DetectedRegion[]): DetectedRegion[] {
   return get().project?.bubblesOnly ? regions.filter((r) => r.inBubble) : regions
 }
+
+/** The project's "find sound effects" option (never with "speech bubbles only"). */
+const wantSfx = (): boolean => !!get().project?.detectSfx && !get().project?.bubblesOnly
 
 /** The detector's text mask for a page, if it was detected this session. */
 export const textMaskOf = (pageId: string): HTMLCanvasElement | undefined => masks.get(pageId)
@@ -103,7 +106,7 @@ export function detectCurrentPage(): Promise<void> {
     if (!(await ensureModels(needs))) return
 
     startJob('Finding text…', 1)
-    const res = await detectText(engine.base, project.readingDirection ?? 'rtl')
+    const res = await detectText(engine.base, project.readingDirection ?? 'rtl', { sfx: wantSfx() })
     masks.set(pageId, res.mask)
     if (get().pageId !== pageId) return
     void markDetected(pageId)
@@ -117,10 +120,17 @@ export function detectCurrentPage(): Promise<void> {
     }
     const added = fresh.map(regionToBlock)
     commitBlocks([...get().blocks, ...added])
-    toast(`Found ${added.length} ${get().project?.bubblesOnly ? 'speech bubble' : 'text area'}${added.length === 1 ? '' : 's'}${skipped ? ` (skipped ${skipped} outside bubbles)` : ''}`, { kind: 'success' })
+    const sfxN = added.filter((b) => b.kind === 'sfx').length
+    const textN = added.length - sfxN
+    toast(
+      `Found ${textN} ${get().project?.bubblesOnly ? 'speech bubble' : 'text area'}${textN === 1 ? '' : 's'}${sfxN ? ` and ${sfxN} possible sound effect${sfxN === 1 ? '' : 's'} (check them)` : ''}${skipped ? ` (skipped ${skipped} outside bubbles)` : ''}`,
+      { kind: 'success' }
+    )
 
     if (settings.autoOcr) await ocrBlocks(added.map((b) => b.id), pageId)
-    if (settings.autoClean && get().pageId === pageId) await cleanBlocks(added.map((b) => b.id), {})
+    // Sound effects are left for the user: many are kept as art with a subtitle.
+    const toClean = added.filter((b) => b.kind !== 'sfx')
+    if (settings.autoClean && get().pageId === pageId && toClean.length) await cleanBlocks(toClean.map((b) => b.id), {})
   })
 }
 
@@ -291,7 +301,7 @@ async function detectAllWork(opts: { auto?: boolean; quiet?: boolean } = {}): Pr
       c.getContext('2d')!.drawImage(prep.image, 0, 0)
       prep.image.close()
       prep.clean?.close()
-      const res = await detectText(c, dir)
+      const res = await detectText(c, dir, { sfx: wantSfx() })
       masks.set(pid, res.mask)
       const blocks = keepWanted(res.regions).map(regionToBlock)
       if (settings.autoOcr) {
@@ -328,11 +338,11 @@ async function cleanAllWork(): Promise<{ pages: number }> {
   if (!project) return { pages: 0 }
   await flush()
   const todo: string[] = []
+  const cleaned = new Set(await window.api.cleanedPages(project.id))
   for (const p of project.pages) {
+    if (cleaned.has(p.id)) continue
     const data = await window.api.readPageData(project.id, p.id)
-    if (!data.blocks.length) continue
-    if (await window.api.readPageClean(project.id, p.id)) continue
-    todo.push(p.id)
+    if (data.blocks.length) todo.push(p.id)
   }
   if (!todo.length) return { pages: 0 }
   if (!(await ensureModels(['detector']))) return { pages: 0 }
@@ -348,7 +358,7 @@ async function cleanAllWork(): Promise<{ pages: number }> {
     startJob(`Cleaning page ${num} (${i + 1} of ${todo.length})…`, todo.length)
     stepJob(i)
     await cleanBlocks(
-      get().blocks.map((b) => b.id),
+      get().blocks.filter((b) => b.kind !== 'sfx').map((b) => b.id),
       { quiet: true }
     )
     await flush()
@@ -398,7 +408,7 @@ export async function applyToAllPages(o: ApplyOptions): Promise<void> {
     toast(`Done: ${steps.join(', ')}${o.clean ? ` (${cleaned} page${cleaned === 1 ? '' : 's'} cleaned)` : ''}. Now review and confirm the English.`, {
       kind: 'success',
       ms: 10000,
-      action: { label: 'Next to review', run: () => void import('./translate').then((m) => m.nextUnconfirmed()) }
+      action: { label: 'Review', run: () => set({ reviewing: true }) }
     })
   })
 }

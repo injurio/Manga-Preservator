@@ -3,6 +3,7 @@ import { set, updateSettings, useStore } from '../store'
 import { ThemeSwitch } from './ThemeSwitch'
 import { addFonts } from '../lib/fonts'
 import { setProject } from '../lib/session'
+import { UpdateSection } from './UpdateSection'
 
 export function SettingsDialog() {
   const s = useStore((st) => st.settings)
@@ -97,6 +98,7 @@ export function SettingsDialog() {
             </button>
           </div>
         </div>
+        <UpdateSection />
         <p className="muted small">
           Projects are stored in Documents/MangaPreservator/projects. Each project has an <b>Inbox</b> folder: files you put there are imported automatically while the project is open.
         </p>

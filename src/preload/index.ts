@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { FlashModel, ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
+import type { FlashModel, Provider, UpdateState, ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -26,6 +26,7 @@ const api = {
   readPageImage: (id: string, pageId: string) => invoke<Uint8Array>('page:readImage', id, pageId),
   readPageData: (id: string, pageId: string) => invoke<PageData>('page:readData', id, pageId),
   writePageData: (id: string, pageId: string, data: PageData) => invoke<void>('page:writeData', id, pageId, data),
+  cleanedPages: (id: string) => invoke<string[]>('pages:cleaned', id),
   readPageClean: (id: string, pageId: string) => invoke<Uint8Array | null>('page:readClean', id, pageId),
   writePageClean: (id: string, pageId: string, png: Uint8Array) => invoke<void>('page:writeClean', id, pageId, png),
 
@@ -64,6 +65,8 @@ const api = {
   setFlashModel: (m: string) => invoke<void>('translate:setFlashModel', m),
   flashModels: () => invoke<FlashModel[]>('translate:flashModels'),
   translatePage: (req: TranslateRequest) => invoke<TranslateResponse>('translate:page', req),
+  findTerms: (req: { projectId: string; providers: Provider[]; lines: { source: string; translation: string }[] }) =>
+    invoke<{ source: string; target: string; note?: string }[]>('translate:findTerms', req),
   addToMemory: (projectId: string, pairs: { source: string; translation: string }[]) => invoke<void>('tm:add', projectId, pairs),
 
   restoreTile: (tile: Float32Array, h: number, w: number, upscale: boolean) => invoke<Float32Array>('ai:restoreTile', tile, h, w, upscale),
@@ -91,7 +94,19 @@ const api = {
     ipcRenderer.on('app:flush', handler)
     return () => ipcRenderer.removeListener('app:flush', handler)
   },
-  flushDone: () => invoke<void>('app:flushDone')
+  flushDone: () => invoke<void>('app:flushDone'),
+
+  appVersion: () => invoke<string>('app:version'),
+  updateState: () => invoke<UpdateState>('update:state'),
+  checkForUpdate: () => invoke<UpdateState>('update:check'),
+  openReleasePage: () => invoke<void>('update:openPage'),
+  setGithubToken: (token: string | null) => invoke<UpdateState>('update:setToken', token),
+  installUpdate: () => invoke<void>('update:install'),
+  onUpdateState(cb: (s: UpdateState) => void): () => void {
+    const handler = (_e: unknown, s: UpdateState): void => cb(s)
+    ipcRenderer.on('update:state', handler)
+    return () => ipcRenderer.removeListener('update:state', handler)
+  }
 }
 
 export type Api = typeof api

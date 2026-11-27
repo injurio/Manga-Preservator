@@ -29,6 +29,8 @@ export interface Settings {
   sendPageImage: boolean
   /** Put the first suggestion into empty English fields (still unconfirmed). */
   prefillFirst: boolean
+  /** Look for a new version of the app at startup. Missing means on. */
+  autoUpdate?: boolean
   /** Run the AI redraw as soon as a Redraw brush stroke ends. */
   autoRedraw: boolean
 }
@@ -75,6 +77,8 @@ interface State {
   translationTab: 'translators' | 'glossary' | 'style'
   glossaryDraft: string | null
   blockFilter: 'all' | 'todo' | 'done'
+  /** The review screen (one box at a time across the project) is open. */
+  reviewing: boolean
   job: Job | null
   saveState: 'saved' | 'saving' | 'unsaved'
   fontFamilies: string[]
@@ -122,6 +126,7 @@ export const useStore = create<State>(() => ({
   translationTab: 'translators',
   glossaryDraft: null,
   blockFilter: 'all',
+  reviewing: false,
   job: null,
   saveState: 'saved',
   fontFamilies: [],

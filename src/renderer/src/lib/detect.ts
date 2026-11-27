@@ -1,5 +1,6 @@
 import type { Block, BubbleShape, Rect } from '../../../shared/types'
 import { fillHoles, floodMask, type MaskResult } from './fill'
+import { findSfx } from './sfxdetect'
 
 const SIZE = 1024
 const CONF = 0.4
@@ -15,6 +16,8 @@ export interface DetectedRegion {
   shape: BubbleShape | null
   vertical: boolean
   score: number
+  /** A sound effect found in the text mask (not by the box detector). */
+  sfx?: boolean
 }
 
 export interface DetectResult {
@@ -246,7 +249,7 @@ export function readingOrder<T extends { text: Rect }>(items: T[], dir: 'rtl' | 
 
 const round = (r: Rect): Rect => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 
-export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr'): Promise<DetectResult> {
+export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr', opts: { sfx?: boolean } = {}): Promise<DetectResult> {
   const w = source.width
   const h = source.height
   const { data, ratio } = toTensor(source, w, h)
@@ -286,6 +289,12 @@ export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr'):
       score
     }
   })
+  if (opts.sfx) {
+    for (const r of findSfx(mask, regions.map((x) => x.text))) {
+      const t = round(r)
+      regions.push({ text: t, box: t, inBubble: false, shape: null, vertical: t.h > t.w * 1.2, score: 0.5, sfx: true })
+    }
+  }
   return { regions: readingOrder(regions, dir), mask }
 }
 

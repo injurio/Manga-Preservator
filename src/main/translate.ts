@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
-import type { Candidate, FlashModel, Project, TranslateRequest, TranslateResponse, TranslatorStatus } from '../shared/types'
+import type { Candidate, FlashModel, Project, Provider, TranslateRequest, TranslateResponse, TranslatorStatus } from '../shared/types'
 import { getSecret, hasSecret } from './secrets'
 import { isInstalled } from './models'
 import { translateOffline } from './mt'
@@ -337,6 +337,97 @@ export async function translatePage(req: TranslateRequest): Promise<TranslateRes
   const rank: Record<Candidate['source'], number> = { memory: 0, claude: 1, 'claude-literal': 2, flash: 3, 'flash-literal': 4, deepl: 5, offline: 6 }
   for (const id of Object.keys(candidates)) candidates[id].sort((a, b) => rank[a.source] - rank[b.source])
   return { candidates, errors }
+}
+
+// ---------- glossary: find recurring names ----------
+const TermsSchema = z.object({
+  terms: z.array(z.object({ source: z.string(), target: z.string(), note: z.string() }))
+})
+const TERMS_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['terms'],
+  properties: {
+    terms: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['source', 'target', 'note'],
+        properties: { source: { type: 'string' }, target: { type: 'string' }, note: { type: 'string' } }
+      }
+    }
+  }
+}
+
+const TERMS_PROMPT = [
+  'You help a manga translator keep names consistent across a whole series.',
+  'You get the Japanese text of every box in the project (OCR, may contain small errors), with the English already used where there is one.',
+  'List the recurring proper nouns and special terms: character names, nicknames, titles used as names (e.g. 公爵様 as "the Duke"), places, organizations, spells, attacks, items.',
+  'For each term:',
+  '- source: the Japanese exactly as it appears in the text, in its shortest common form, without honorifics (-さん, -様, -くん) unless the honorific is part of how the character is named.',
+  '- target: the English rendering. If the English lines already use one, use the most common one; otherwise a standard Hepburn romanization for names, or a natural English term.',
+  '- note: a few words on who or what it is (e.g. "heroine", "the duke\'s butler", "kingdom").',
+  'Only include terms that appear at least twice or are clearly important. No common words. At most 60 terms, most frequent first.'
+].join('\n')
+
+export async function findTerms(req: {
+  projectId: string
+  providers: Provider[]
+  lines: { source: string; translation: string }[]
+}): Promise<{ source: string; target: string; note?: string }[]> {
+  const project = await readProject(req.projectId)
+  const known = (project.glossary ?? []).map((g) => g.source)
+  // Keep the request a sensible size: about 40k characters, spread over the whole project.
+  let lines = req.lines.filter((l) => l.source.trim())
+  const size = (ls: typeof lines): number => ls.reduce((n, l) => n + l.source.length + l.translation.length + 8, 0)
+  while (lines.length > 50 && size(lines) > 40000) lines = lines.filter((_, i) => i % 2 === 0)
+  const text =
+    TERMS_PROMPT +
+    (known.length ? `\nAlready in the glossary (skip these): ${known.join(', ')}` : '') +
+    '\n\n' +
+    JSON.stringify(lines.map((l) => (l.translation.trim() ? { ja: l.source, en: l.translation } : { ja: l.source })))
+  let parsed: z.infer<typeof TermsSchema>
+  if (req.providers.includes('claude') && (await hasSecret('anthropic'))) {
+    try {
+      const client = new Anthropic({ apiKey: (await getSecret('anthropic'))! })
+      const response = await client.beta.messages.parse({
+        model: claudeModel,
+        max_tokens: 8000,
+        messages: [{ role: 'user', content: text }],
+        output_config: { effort: 'low', format: betaZodOutputFormat(TermsSchema) }
+      })
+      if (!response.parsed_output) throw new Error('Claude returned an unreadable answer.')
+      parsed = response.parsed_output
+    } catch (e) {
+      throw new Error(describeClaudeError(e))
+    }
+  } else if (req.providers.includes('flash') && (await hasSecret('flash'))) {
+    const res = await flashFetch(
+      '/llm/v1/chat/completions',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          model: flashModel,
+          reasoning_effort: 'low',
+          messages: [{ role: 'user', content: text }],
+          response_format: { type: 'json_schema', json_schema: { name: 'terms', strict: true, schema: TERMS_JSON_SCHEMA } }
+        })
+      },
+      300000
+    )
+    const body = (await res.json()) as { choices?: { message?: { content?: string | null } }[] }
+    try {
+      const raw = (body.choices?.[0]?.message?.content ?? '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '')
+      parsed = TermsSchema.parse(JSON.parse(raw))
+    } catch {
+      throw new Error('Flash AI: the model returned an unreadable answer.')
+    }
+  } else throw new Error('Finding names needs Claude or Flash AI. Add a key in AI setup.')
+  const seen = new Set(known)
+  return parsed.terms
+    .map((t) => ({ source: t.source.trim(), target: t.target.trim(), note: t.note.trim() || undefined }))
+    .filter((t) => t.source && t.target && !seen.has(t.source) && (seen.add(t.source), true))
 }
 
 /** Cheap call to check a key works, without translating anything. */

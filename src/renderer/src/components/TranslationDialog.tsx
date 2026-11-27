@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { BookA, CheckCircle2, KeyRound, Plus, Trash2, X } from 'lucide-react'
+import { BookA, CheckCircle2, KeyRound, Plus, Sparkles, Trash2, X } from 'lucide-react'
 import type { FlashModel, GlossaryEntry, TranslatorStatus } from '../../../shared/types'
-import { set, toast, updateSettings, useStore } from '../store'
+import { get, set, toast, updateSettings, useStore } from '../store'
+import { activeProviders } from '../lib/translate'
 import { setProject } from '../lib/session'
 
 const CLAUDE_MODELS: { id: string; label: string }[] = [
@@ -342,6 +343,7 @@ function GlossaryTab() {
   const draft = useStore((s) => s.glossaryDraft)
   const [rows, setRows] = useState<GlossaryEntry[]>(() => project?.glossary ?? [])
   const [dirty, setDirty] = useState(false)
+  const [finding, setFinding] = useState(false)
 
   useEffect(() => {
     if (draft) {
@@ -363,11 +365,47 @@ function GlossaryTab() {
     setDirty(false)
     toast('Glossary saved', { kind: 'success' })
   }
+  const findNames = async (): Promise<void> => {
+    const providers = (await activeProviders()).filter((p) => p === 'claude' || p === 'flash')
+    if (!providers.length) {
+      toast('Finding names needs Claude or Flash AI. Add a key under Translators.', { kind: 'error' })
+      return
+    }
+    setFinding(true)
+    try {
+      const { pageId, blocks } = get()
+      const lines: { source: string; translation: string }[] = []
+      for (const p of project.pages) {
+        const bs = p.id === pageId ? blocks : (await window.api.readPageData(project.id, p.id)).blocks
+        for (const b of bs) if (b.source.trim() && b.kind !== 'sfx') lines.push({ source: b.source, translation: b.translation })
+      }
+      if (lines.length < 10) {
+        toast('Not enough Japanese text yet. Detect and read a few pages first.')
+        return
+      }
+      const have = new Set(rows.map((r) => r.source.trim()))
+      const found = (await window.api.findTerms({ projectId: project.id, providers, lines })).filter((t) => !have.has(t.source))
+      if (!found.length) {
+        toast('No new names found.')
+        return
+      }
+      setRows([...rows, ...found.map((t) => ({ id: newId(), ...t }))])
+      setDirty(true)
+      toast(`Found ${found.length} name${found.length === 1 ? '' : 's'} and term${found.length === 1 ? '' : 's'}. Check the English, remove any you don't want, then Save.`, {
+        kind: 'success',
+        ms: 8000
+      })
+    } catch (e) {
+      toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e), { kind: 'error', ms: 8000 })
+    } finally {
+      setFinding(false)
+    }
+  }
 
   return (
     <div className="col gap">
       <p className="muted small">
-        Names, places, attacks and recurring terms. Claude always follows the glossary, and boxes whose English doesn't use the agreed term get a
+        Names, places, attacks and recurring terms. Claude and Flash AI always follow the glossary, and boxes whose English doesn't use the agreed term get a
         warning.
       </p>
       <div className="glossary">
@@ -404,6 +442,14 @@ function GlossaryTab() {
           }}
         >
           <Plus size={14} /> Add term
+        </button>
+        <button
+          className="btn small"
+          disabled={finding}
+          title="Read the Japanese on every page and list recurring names and terms, using the English you already chose. One request to Claude or Flash AI."
+          onClick={() => void findNames()}
+        >
+          <Sparkles size={14} /> {finding ? 'Finding names…' : 'Find names'}
         </button>
         <span className="grow" />
         <button className="btn primary" disabled={!dirty} onClick={() => void save()}>

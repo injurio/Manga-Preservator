@@ -3,6 +3,20 @@ import { ChevronDown, Play } from 'lucide-react'
 import { updateSettings, useStore } from '../store'
 import { setProject } from '../lib/session'
 import { applyToAllPages, maybeAutoDetect } from '../lib/autotext'
+import { estimateApply, type ApplyEstimate } from '../lib/estimate'
+
+const plural = (n: number, w: string): string => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`
+
+function describe(e: ApplyEstimate): string {
+  const parts = [
+    e.detectPages && `detect ${plural(e.detectPages, 'page')}`,
+    e.translatePages && `translate ${plural(e.translateBoxes, 'box').replace('boxs', 'boxes')} on ${plural(e.translatePages, 'page')}`,
+    e.cleanPages && `erase ${plural(e.cleanPages, 'page')}`
+  ].filter(Boolean)
+  if (!parts.length) return 'Nothing left to do: every page is done for the ticked steps.'
+  const time = e.minutes >= 90 ? `about ${Math.round(e.minutes / 6) / 10} hours` : `about ${e.minutes} min`
+  return `To do: ${parts.join(', ')}. ${e.cost.length ? e.cost.join(' + ') + ' · ' : ''}${time}.`
+}
 
 /** Options for text detection, next to the Detect buttons. Project options are saved with the project. */
 export function DetectMenu() {
@@ -11,6 +25,19 @@ export function DetectMenu() {
   const job = useStore((s) => s.job)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const [est, setEst] = useState<ApplyEstimate | null>(null)
+  const translate = settings.applyTranslate !== false
+
+  // Work out what Apply would do each time the menu opens or a step is ticked.
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    setEst(null)
+    void estimateApply({ detect: true, translate, clean: settings.autoClean, ocr: settings.autoOcr }).then((e) => live && setEst(e))
+    return () => {
+      live = false
+    }
+  }, [open, translate, settings.autoClean, settings.autoOcr])
 
   useEffect(() => {
     if (!open) return
@@ -21,12 +48,12 @@ export function DetectMenu() {
     return () => window.removeEventListener('pointerdown', close)
   }, [open])
 
-  const setOpt = async (o: { bubblesOnly?: boolean; autoDetect?: boolean }): Promise<void> => {
+  const setOpt = async (o: { bubblesOnly?: boolean; autoDetect?: boolean; detectSfx?: boolean }): Promise<void> => {
     setProject(await window.api.setProjectOptions(project.id, o))
     if (o.autoDetect) maybeAutoDetect()
   }
 
-  const active = (project.bubblesOnly ? 1 : 0) + (project.autoDetect ? 1 : 0)
+  const active = (project.bubblesOnly ? 1 : 0) + (project.autoDetect ? 1 : 0) + (project.detectSfx && !project.bubblesOnly ? 1 : 0)
 
   return (
     <div className="menu-anchor" ref={ref}>
@@ -49,6 +76,17 @@ export function DetectMenu() {
             <span>
               <b>Detect every page automatically</b>
               <small>Runs in the background on all pages, including pages imported later. Pages you already worked on are never touched.</small>
+            </span>
+          </label>
+          <label className={`menu-item ${project.bubblesOnly ? 'disabled' : ''}`}>
+            <input type="checkbox" disabled={!!project.bubblesOnly} checked={!!project.detectSfx && !project.bubblesOnly} onChange={(e) => void setOpt({ detectSfx: e.target.checked })} />
+            <span>
+              <b>Find sound effects (experimental)</b>
+              <small>
+                {project.bubblesOnly
+                  ? 'Off while "Speech bubbles only" is on.'
+                  : 'Adds SFX boxes for big lettering on the artwork. Check them: titles and logos can be picked up too. Apply never erases SFX; clean them yourself if you letter over them.'}
+              </small>
             </span>
           </label>
           <div className="menu-title">Steps (all projects)</div>
@@ -84,7 +122,8 @@ export function DetectMenu() {
             >
               <Play size={14} /> Apply to all pages
             </button>
-            <small>Detects pages without boxes{settings.autoOcr ? ' and reads them' : ''}{settings.applyTranslate !== false ? ', translates' : ''}{settings.autoClean ? ', erases the lettering' : ''}. Finished work is skipped.</small>
+            <small>Detects pages without boxes{settings.autoOcr ? ' and reads them' : ''}{translate ? ', translates' : ''}{settings.autoClean ? ', erases the lettering' : ''}. Finished work is skipped.</small>
+            <small className="estimate">{est ? describe(est) : 'Working out how much there is to do…'}</small>
           </div>
         </div>
       )}

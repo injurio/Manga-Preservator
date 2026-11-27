@@ -314,6 +314,61 @@ export function glossaryIssues(block: Block, glossary: GlossaryEntry[] | undefin
   return glossary.filter((g) => g.source && block.source.includes(g.source) && !t.includes(g.target.toLowerCase()))
 }
 
+/** A box the review screen should show: not confirmed, has Japanese or English, not skipped this session. */
+const reviewable = (b: Block, skipped: Set<string>): boolean => b.status !== 'confirmed' && !skipped.has(b.id) && !!(b.source.trim() || b.translation.trim())
+
+/** Unconfirmed boxes left in the whole project (for the review screen's counter). */
+export async function countToReview(): Promise<number> {
+  const { project, pageId, blocks } = get()
+  if (!project) return 0
+  let n = 0
+  for (const p of project.pages) {
+    const bs = p.id === pageId ? blocks : (await window.api.readPageData(project.id, p.id)).blocks
+    n += bs.filter((b) => reviewable(b, new Set())).length
+  }
+  return n
+}
+
+/**
+ * Select the next box to review after the selected one, moving through pages (and wrapping around).
+ * Returns false when nothing is left.
+ */
+export async function nextToReview(skipped: Set<string>, includeSelected = false): Promise<boolean> {
+  const { project, pageId, blocks, selectedId } = get()
+  if (!project || !pageId) return false
+  const from = blocks.findIndex((b) => b.id === selectedId)
+  const here = blocks.slice(includeSelected ? Math.max(0, from) : from + 1).find((b) => reviewable(b, skipped))
+  if (here) {
+    set({ selectedId: here.id })
+    return true
+  }
+  const start = project.pages.findIndex((p) => p.id === pageId)
+  for (let k = 1; k <= project.pages.length; k++) {
+    const page = project.pages[(start + k) % project.pages.length]
+    const data = page.id === pageId ? { blocks } : await window.api.readPageData(project.id, page.id)
+    const hit = data.blocks.find((b) => reviewable(b, skipped))
+    if (!hit) continue
+    if (page.id !== get().pageId) await openPage(page.id)
+    set({ selectedId: hit.id })
+    return true
+  }
+  return false
+}
+
+/** Confirm a box from the review screen: no jumping or page prompts, the review screen moves on itself. */
+export function confirmForReview(id: string): boolean {
+  const { blocks, project } = get()
+  const b = blocks.find((x) => x.id === id)
+  if (!b || !project) return false
+  if (!b.translation.trim()) {
+    toast('Write or pick an English line first.')
+    return false
+  }
+  commitBlocks(blocks.map((x) => (x.id === id ? { ...x, status: 'confirmed' } : x)))
+  if (b.source.trim()) void window.api.addToMemory(project.id, [{ source: b.source, translation: b.translation }])
+  return true
+}
+
 /** Jump to the next unconfirmed box, moving through pages if needed. */
 export async function nextUnconfirmed(): Promise<void> {
   const { project, pageId, blocks, selectedId } = get()

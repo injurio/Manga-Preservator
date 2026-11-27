@@ -16,6 +16,7 @@ import {
   BookCopy,
   BookA,
   ListChecks,
+  ClipboardCheck,
   Layers,
   Sparkle,
   Brain,
@@ -46,6 +47,7 @@ import { ExportDialog } from './ExportDialog'
 import { JobBar } from './JobBar'
 import { cleanText, detectAllPages, detectCurrentPage, maybeAutoDetect } from '../lib/autotext'
 import { DetectMenu } from './DetectMenu'
+import { ReviewPanel, openReview } from './ReviewPanel'
 import { AiStatus } from './AiStatus'
 import { nextUnconfirmed, suggest, suggestAllPages } from '../lib/translate'
 import { warmRedraw } from '../lib/redraw'
@@ -90,6 +92,7 @@ export function Editor() {
   const saveState = useStore((s) => s.saveState)
   const dialog = useStore((s) => s.dialog)
   const job = useStore((s) => s.job)
+  const reviewing = useStore((s) => s.reviewing)
   useStore((s) => s.historyTick)
   const [dragOver, setDragOver] = useState(false)
 
@@ -118,7 +121,7 @@ export function Editor() {
       if (mod) return
       if (TOOL_KEYS[k] && !e.repeat) return set({ tool: TOOL_KEYS[k] })
       if (k === 'd' && !e.repeat) return void detectCurrentPage()
-      if (k === 'n' && !e.repeat) return void nextUnconfirmed()
+      if (k === 'n' && !e.repeat) return void (e.shiftKey ? openReview() : nextUnconfirmed())
       if (k === 'l' && !e.repeat) return void (e.shiftKey ? suggestAllPages() : suggest())
       if (k === '[') return set({ brushSize: Math.max(1, Math.round(get().brushSize / 1.2)) })
       if (k === ']') return set({ brushSize: Math.min(500, Math.round(get().brushSize * 1.2) + 1) })
@@ -252,6 +255,14 @@ export function Editor() {
         <button className="btn" title="Jump to the next box that isn't confirmed yet, across pages (N)" disabled={!pageId} onClick={() => void nextUnconfirmed()}>
           <ListChecks size={15} /><span className="lbl">Next</span>
         </button>
+        <button
+          className={`btn ${reviewing ? 'active' : ''}`}
+          title="Review screen: one box at a time across the project, with the original and the result side by side. Enter confirms (Shift+N)"
+          disabled={!pageId}
+          onClick={() => (reviewing ? set({ reviewing: false }) : openReview())}
+        >
+          <ClipboardCheck size={15} /><span className="lbl">Review</span>
+        </button>
         <button className="icon-btn" title="Restore scans: denoise, upscale, straighten, fix yellowed paper" onClick={() => set({ dialog: 'restore' })}>
           <Sparkle size={17} />
         </button>
@@ -328,6 +339,7 @@ export function Editor() {
           ) : null}
           <CanvasView hidden={project.pages.length === 0} />
           <JobBar />
+          {reviewing && pageId && <ReviewPanel />}
           {showOriginal && (
             <div className="badge-original">
               <Eye size={14} /> Showing original

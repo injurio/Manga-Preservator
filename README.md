@@ -27,6 +27,12 @@ npm run dist:mac   # macOS .dmg (build on a Mac)
 npm run dist:linux # Linux AppImage (build on Linux)
 ```
 
+**Releasing an update:** bump the version, run `npm run dist:win`, and attach `MangaPreservator-Setup-<version>.exe`,
+`MangaPreservator-Setup-<version>.exe.blockmap`, `latest.yml` and the portable exe to a GitHub release tagged `v<version>`.
+Installed copies find it through `latest.yml`, download it in the background and install it on restart
+(Settings → Updates). The portable version only shows a link to the release. While the repository is private, the app
+needs a GitHub token (Settings → Updates, read-only access to Contents) to see releases.
+
 ## Workflow
 
 1. **Create a project** (one per chapter/volume), or drop a folder / CBZ onto the home screen.
@@ -38,19 +44,24 @@ npm run dist:linux # Linux AppImage (build on Linux)
    with waifu2x. Do it before editing; the original scan is kept and *Revert* brings it back.
 3. **Detect text** (D, or *Detect page* / *All pages*): finds bubbles and captions, grows each box to the
    bubble, numbers them in reading order and reads the Japanese with OCR. *Clean text* erases the lettering
-   using the detector's text mask. You can still draw boxes by hand with the Text box tool (T), e.g. for SFX.
+   using the detector's text mask. You can still draw boxes by hand with the Text box tool (T). **Split** (✂ in the box panel) cuts a box that covers two
+   bubbles or two blocks of lettering in two at the gap between them, traces each bubble and reads both again.
    The ⌄ menu next to *All pages* has per-project options: **Speech bubbles only** (skip captions and text on
-   artwork) and **Detect every page automatically** (runs in the background, including pages imported later).
+   artwork) **Detect every page automatically** (runs in the background, including pages imported later) and **Find sound effects**
+   (experimental: adds SFX boxes for big lettering on the artwork; check them, titles and logos can be picked up too).
    Its **Apply to all pages** button runs the whole pipeline in one go: detect pages without boxes, read the Japanese,
    get translation suggestions and erase the lettering, each as ticked. Finished work is skipped, so you can stop and apply
-   again later; confirming the English stays with you.
+   again later; confirming the English stays with you. The menu shows what is left to do before you start, with an estimate of the
+   translator credits and the time. SFX boxes are never erased automatically.
 4. **Clean**: the Bubble cleaner (W) wipes a bubble's lettering in one click. Fill (G), Brush (B),
    Restore (E) and Clone (S, Alt+click for the source) handle the rest. The **AI redraw** brush (R)
    repaints whatever you paint over (sound effects, text on artwork, watermarks) from its surroundings;
    *Clean text* uses it automatically for boxes over artwork. Hold `\` to compare with the original.
 5. **Translate**: *Suggest* (L) asks your translators for every unconfirmed box. Each box shows the
    suggestions (memory, Claude or Flash AI natural + literal, DeepL, offline); click *Use*, edit, then Ctrl+Enter to
-   confirm. Nothing counts until you confirm it. *Next* (N) jumps to the next unconfirmed box across pages.
+   confirm. Nothing counts until you confirm it. *Next* (N) jumps to the next unconfirmed box across pages. **Review** (Shift+N) goes through every
+   unconfirmed box in the project one at a time, with the original and the result side by side: Enter confirms and moves on,
+   Tab switches suggestion, Alt+1–9 picks one, Ctrl+→ skips (skipped boxes come back at the end).
    Translator notes are kept but never printed.
 6. **Letter**: text in speech bubbles follows the bubble's outline (short lines at the top and bottom, wide in
    the middle; *Shape: Bubble / Box* per box). Auto-fit keeps words whole, breaks after hyphens, and only hyphenates a long
@@ -106,7 +117,8 @@ suggestions are hints only.
 | Offline (opus-mt-ja-en) | ~114 MB download | free and private, rough quality |
 
 API keys are encrypted with the OS keychain and never leave the main process. The glossary and style
-guide (characters, tone, honorific policy) live in each project. Boxes whose English ignores a glossary
+guide (characters, tone, honorific policy) live in each project. **Find names** (Glossary tab) reads every page and lists recurring names and terms with
+the English you already used, for you to check and save (one request to Claude or Flash AI). Boxes whose English ignores a glossary
 term get a warning. Export can also write `script.txt` (Japanese, English and notes per box) for proofreaders.
 
 ## Eye comfort
@@ -120,6 +132,7 @@ Dark, warm **Night** (low blue light), Sepia and Light themes; on-screen page di
 - [x] **Phase 2:** automatic text detection, Japanese OCR, mask-based text cleaning, batch over all pages
 - [x] **Phase 3:** translation suggestions (Claude, DeepL, offline model, memory), review workflow, glossary, style guide, script export
 - [x] **Phase 4:** AI redraw (lama-manga inpainting) for text and SFX over artwork, SFX lettering styles and subtitles
+- [x] **Update 4:** glossary name finder, review screen, box split, SFX detection (experimental), Apply estimate, automatic updates
 - [x] **Phase 5:** scan restoration (deskew, levels, de-yellowing, waifu2x denoise / 2× upscale), webtoon split + strip export, PDF import, thumbnails of edited pages, Windows installer
 
 ## Project layout

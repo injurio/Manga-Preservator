@@ -103,7 +103,7 @@ export async function deleteProject(id: string): Promise<void> {
   await shell.trashItem(projectDir(id))
 }
 
-export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics' | 'bubblesOnly' | 'autoDetect'>>): Promise<Project> {
+export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics' | 'bubblesOnly' | 'autoDetect' | 'detectSfx'>>): Promise<Project> {
   return mutateProject(id, (p) => {
     if (patch.defaultStyle) p.defaultStyle = patch.defaultStyle
     if (patch.readingDirection === 'rtl' || patch.readingDirection === 'ltr') p.readingDirection = patch.readingDirection
@@ -115,6 +115,7 @@ export async function updateProjectSettings(id: string, patch: Partial<Pick<Proj
     if (typeof patch.guide === 'string') p.guide = patch.guide.slice(0, 8000)
     if (patch.honorifics === 'keep' || patch.honorifics === 'drop') p.honorifics = patch.honorifics
     if (typeof patch.bubblesOnly === 'boolean') p.bubblesOnly = patch.bubblesOnly
+    if (typeof patch.detectSfx === 'boolean') p.detectSfx = patch.detectSfx
     if (typeof patch.autoDetect === 'boolean') p.autoDetect = patch.autoDetect
   })
 }
@@ -196,6 +197,15 @@ export async function readPageData(id: string, pageId: string): Promise<PageData
 export async function writePageData(id: string, pageId: string, data: PageData): Promise<void> {
   assertId(pageId)
   await writeAtomic(join(dataDir(id), pageId + '.json'), JSON.stringify(data, null, 2))
+}
+
+/** Pages that have a cleaning layer, without reading the images. */
+export async function cleanedPages(id: string): Promise<string[]> {
+  try {
+    return (await fs.readdir(dataDir(id))).filter((f) => f.endsWith('.clean.png')).map((f) => f.slice(0, -'.clean.png'.length))
+  } catch {
+    return []
+  }
 }
 
 export async function readPageClean(id: string, pageId: string): Promise<Buffer | null> {

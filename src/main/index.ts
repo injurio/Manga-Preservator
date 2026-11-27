@@ -22,7 +22,8 @@ import * as ai from './ai'
 import * as pageOps from './pages'
 import { setSecret } from './secrets'
 import { addToMemory } from './tm'
-import { listFlashModels, setClaudeModel, setFlashModel, testProvider, translatePage, translatorStatus } from './translate'
+import { attachUpdater, checkForUpdate, installUpdate, openReleasePage, updateState } from './updater'
+import { findTerms, listFlashModels, setClaudeModel, setFlashModel, testProvider, translatePage, translatorStatus } from './translate'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mp', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -138,6 +139,7 @@ function registerIpc(): void {
   h('page:readImage', (id: string, pageId: string) => projects.readPageImage(id, pageId))
   h('page:readData', (id: string, pageId: string) => projects.readPageData(id, pageId))
   h('page:writeData', (id: string, pageId: string, data: PageData) => projects.writePageData(id, pageId, data))
+  h('pages:cleaned', (id: string) => projects.cleanedPages(assertId(id)))
   h('page:readClean', (id: string, pageId: string) => projects.readPageClean(id, pageId))
   h('page:writeClean', (id: string, pageId: string, png: Uint8Array) => projects.writePageClean(id, pageId, png))
 
@@ -218,7 +220,7 @@ function registerIpc(): void {
     })
   )
   h('projects:setOptions', (id: string, o: ProjectOptions) =>
-    projects.updateProjectSettings(id, { bubblesOnly: o?.bubblesOnly, autoDetect: o?.autoDetect })
+    projects.updateProjectSettings(id, { bubblesOnly: o?.bubblesOnly, autoDetect: o?.autoDetect, detectSfx: o?.detectSfx })
   )
   h('translate:status', () => translatorStatus())
   h('translate:setKey', async (name: 'anthropic' | 'deepl' | 'flash', key: string | null) => {
@@ -231,6 +233,7 @@ function registerIpc(): void {
   h('translate:flashModels', () => listFlashModels())
   h('translate:test', (p: 'claude' | 'deepl' | 'flash') => testProvider(p === 'deepl' || p === 'flash' ? p : 'claude'))
   h('translate:page', (req: TranslateRequest) => translatePage(req))
+  h('translate:findTerms', (req: Parameters<typeof findTerms>[0]) => findTerms(req))
   h('tm:add', (projectId: string, pairs: { source: string; translation: string }[]) =>
     addToMemory(assertId(projectId), Array.isArray(pairs) ? pairs : [])
   )
@@ -245,6 +248,22 @@ function registerIpc(): void {
   h('pages:replaceImage', (id: string, pageId: string, png: Uint8Array) => pageOps.replacePageImage(id, assertId(pageId), png))
   h('pages:revertImage', (id: string, pageId: string) => pageOps.revertPageImage(id, assertId(pageId)))
   h('pages:writeThumb', (id: string, pageId: string, jpg: Uint8Array) => pageOps.writeThumb(id, pageId, jpg))
+
+  h('app:version', () => app.getVersion())
+  h('update:state', () => updateState())
+  h('update:check', () => checkForUpdate())
+  h('update:openPage', () => openReleasePage())
+  h('update:setToken', async (token: string | null) => {
+    const t = typeof token === 'string' ? token.trim() : ''
+    if (t && !/^(gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}$/.test(t)) throw new Error('That does not look like a GitHub token.')
+    await setSecret('github', t || null)
+    return updateState()
+  })
+  // The renderer has already saved the open page before asking.
+  h('update:install', () => {
+    allowClose = true
+    installUpdate()
+  })
 
   h('app:flushDone', () => {
     allowClose = true
@@ -270,6 +289,7 @@ function createWindow(): void {
     }
   })
   win.once('ready-to-show', () => win?.show())
+  attachUpdater(win)
 
   // Dropped files must never navigate the window away from the app.
   win.webContents.on('will-navigate', (e) => e.preventDefault())

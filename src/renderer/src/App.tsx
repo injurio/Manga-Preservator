@@ -9,7 +9,7 @@ import { ModelsDialog } from './components/ModelsDialog'
 import { TranslationDialog } from './components/TranslationDialog'
 import { RestoreDialog } from './components/RestoreDialog'
 import { loadUserFonts } from './lib/fonts'
-import { flush, refreshProjects } from './lib/session'
+import { flush, refreshProjects, restartToUpdate } from './lib/session'
 import { handleImportResult } from './lib/importing'
 
 export function App() {
@@ -41,7 +41,29 @@ export function App() {
     const offFlush = window.api.onFlushRequest(() => {
       void flush().finally(() => void window.api.flushDone())
     })
+    // Updates: tell the user once when a new version is ready (or out, for the portable version).
+    let told = ''
+    const offUpdate = window.api.onUpdateState((u) => {
+      const key = u.state + u.version
+      if (told === key) return
+      if (u.state === 'ready') {
+        told = key
+        toast(`MangaPreservator ${u.version} is downloaded. Restart to install it; your work is saved first.`, {
+          kind: 'success',
+          ms: 20000,
+          action: { label: 'Restart now', run: () => void restartToUpdate() }
+        })
+      } else if (u.state === 'available' && !u.canInstall) {
+        told = key
+        toast(`MangaPreservator ${u.version} is out.`, { ms: 15000, action: { label: 'Download page', run: () => void window.api.openReleasePage() } })
+      }
+    })
+    const autoCheck = setTimeout(() => {
+      if (useStore.getState().settings.autoUpdate !== false) void window.api.checkForUpdate()
+    }, 15000)
     return () => {
+      offUpdate()
+      clearTimeout(autoCheck)
       window.removeEventListener('dragover', stop)
       window.removeEventListener('drop', stop)
       offInbox()

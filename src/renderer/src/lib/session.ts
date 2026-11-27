@@ -74,6 +74,12 @@ export function flush(): Promise<void> {
 }
 
 // ---------- projects & pages ----------
+/** Save the open page, then quit and run the downloaded update. */
+export async function restartToUpdate(): Promise<void> {
+  await flush()
+  await window.api.installUpdate()
+}
+
 export function setProject(p: Project): void {
   set({ project: p })
 }
@@ -99,7 +105,7 @@ export async function closeProject(): Promise<void> {
   undoStack = []
   redoStack = []
   engine.clear()
-  set({ project: null, pageId: null, blocks: [], selectedId: null, view: 'home' })
+  set({ project: null, pageId: null, blocks: [], selectedId: null, view: 'home', reviewing: false })
   await refreshProjects()
 }
 

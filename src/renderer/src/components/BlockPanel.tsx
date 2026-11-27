@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { AlertTriangle, BookPlus, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Trash2, Type } from 'lucide-react'
+import { AlertTriangle, BookPlus, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Scissors, Trash2, Type } from 'lucide-react'
 import type { Block, BlockKind, TextPath, TextStyle } from '../../../shared/types'
 import { analyzeSfx, maxLetters } from '../lib/sfxfit'
 import { get, set, toast, useStore } from '../store'
@@ -10,6 +10,7 @@ import { PRESET_FONTS } from '../lib/text'
 import { addFonts } from '../lib/fonts'
 import { cleanText, ocrBlock } from '../lib/autotext'
 import { SOURCE_LABEL, glossaryIssues, suggest, toggleConfirm } from '../lib/translate'
+import { splitBlock } from '../lib/split'
 
 const KINDS: { id: BlockKind; label: string }[] = [
   { id: 'bubble', label: 'Speech bubble' },
@@ -133,6 +134,15 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
     <div className="block-editor">
       <div className="row between">
         <strong>Box {index + 1}</strong>
+        <button
+          className="btn small"
+          disabled={!!job}
+          title="Split this box in two, at the gap between two bubbles or two blocks of text. Each half is read again."
+          onClick={() => void splitBlock(block.id)}
+        >
+          <Scissors size={13} /> Split
+        </button>
+        <span className="grow" />
         <select className="input small" value={block.kind} onChange={(e) => updateBlock(block.id, { kind: e.target.value as BlockKind })}>
           {KINDS.map((k) => (
             <option key={k.id} value={k.id}>

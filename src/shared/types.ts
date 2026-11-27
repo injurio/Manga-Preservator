@@ -100,11 +100,13 @@ export interface Project {
   honorifics?: 'keep' | 'drop'
   /** Detection keeps only text inside speech bubbles (skips captions, signs and text on artwork). */
   bubblesOnly?: boolean
+  /** Detection also adds boxes for sound effects (large lettering on the artwork). Experimental. */
+  detectSfx?: boolean
   /** Detect (and read) text on every page automatically, including pages imported later. */
   autoDetect?: boolean
 }
 
-export type ProjectOptions = Partial<Pick<Project, 'bubblesOnly' | 'autoDetect'>>
+export type ProjectOptions = Partial<Pick<Project, 'bubblesOnly' | 'autoDetect' | 'detectSfx'>>
 
 export interface ProjectSummary {
   id: string
@@ -230,4 +232,21 @@ export interface TranslatorStatus {
   flashKey: boolean
   flashModel: string
   offlineInstalled: boolean
+}
+
+/** Where the app's own update stands (Settings, Updates). */
+export interface UpdateState {
+  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error'
+  /** The running version. */
+  current: string
+  /** The latest released version, once known. */
+  version?: string
+  percent?: number
+  message?: string
+  /** Release page, for the portable version and when the download can't be automatic. */
+  url?: string
+  /** The installed (Setup) version, which can download and install by itself. */
+  canInstall: boolean
+  /** A GitHub token is saved (needed while the repository is private). */
+  hasToken: boolean
 }
