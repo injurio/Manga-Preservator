@@ -56,6 +56,10 @@ export function SettingsDialog() {
               <input type="checkbox" checked={s.autoClean} onChange={(e) => updateSettings({ autoClean: e.target.checked })} /> Erase the original
               lettering automatically (plain backgrounds only)
             </label>
+            <label className="opt" title="White text on dark name plates stays white, coloured text keeps its colour. Ordinary black text uses your project style.">
+              <input type="checkbox" checked={s.matchColors !== false} onChange={(e) => updateSettings({ matchColors: e.target.checked })} /> Match the
+              original text colour
+            </label>
           </div>
           {project && (
             <>

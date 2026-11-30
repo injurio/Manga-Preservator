@@ -46,6 +46,11 @@ needs a GitHub token (Settings → Updates, read-only access to Contents) to see
    bubble, numbers them in reading order and reads the Japanese with OCR. *Clean text* erases the lettering
    using the detector's text mask. You can still draw boxes by hand with the Text box tool (T). **Split** (✂ in the box panel) cuts a box that covers two
    bubbles or two blocks of lettering in two at the gap between them, traces each bubble and reads both again.
+   **Missed text** (A): drag around lettering the detector missed (a name plate, a sound effect) and it becomes a
+   box that is read, coloured like the original and erased. **Bubble magnet** (M): click inside a bubble and its
+   box snaps to the bubble's exact outline; Shift+click a joined bubble to add it to the same box. New boxes take
+   the original lettering's colours (white on dark name plates, coloured text), which you can turn off in
+   Settings or redo per box with *Original* next to the colour pickers.
    The ⌄ menu next to *All pages* has per-project options: **Speech bubbles only** (skip captions and text on
    artwork) **Detect every page automatically** (runs in the background, including pages imported later) and **Find sound effects**
    (experimental: adds SFX boxes for big lettering on the artwork; check them, titles and logos can be picked up too).

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { Block, Project, ProjectSummary } from '../../shared/types'
 
-export type Tool = 'select' | 'block' | 'brush' | 'eraser' | 'fill' | 'bubble' | 'clone' | 'eyedropper' | 'pan' | 'redraw'
+export type Tool = 'select' | 'block' | 'mark' | 'magnet' | 'brush' | 'eraser' | 'fill' | 'bubble' | 'clone' | 'eyedropper' | 'pan' | 'redraw'
 export type ThemeName = 'dark' | 'night' | 'sepia' | 'light'
 
 export interface Settings {
@@ -33,6 +33,10 @@ export interface Settings {
   autoUpdate?: boolean
   /** Run the AI redraw as soon as a Redraw brush stroke ends. */
   autoRedraw: boolean
+  /** New boxes take the colours of the original lettering (white on dark plates, coloured text). Missing means on. */
+  matchColors?: boolean
+  /** The Missed text tool also erases the lettering it marks. Missing means on. */
+  markErase?: boolean
 }
 
 export interface Job {
@@ -88,6 +92,8 @@ interface State {
   historyTick: number
   cursor: { x: number; y: number } | null
   zoom: number
+  /** What the Missed text tool marks: decided from the page, or always a sound effect. */
+  markKind: 'auto' | 'sfx'
   /** Redraw brush has an unpainted mask waiting. */
   maskPending: boolean
   /** Bumped when a page thumbnail is regenerated, to bust the image cache. */
@@ -136,6 +142,7 @@ export const useStore = create<State>(() => ({
   historyTick: 0,
   cursor: null,
   zoom: 1,
+  markKind: 'auto',
   maskPending: false,
   thumbs: {}
 }))

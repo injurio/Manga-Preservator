@@ -56,6 +56,8 @@ import { handleImportResult } from '../lib/importing'
 const TOOL_KEYS: Record<string, Tool> = {
   v: 'select',
   t: 'block',
+  a: 'mark',
+  m: 'magnet',
   b: 'brush',
   e: 'eraser',
   g: 'fill',

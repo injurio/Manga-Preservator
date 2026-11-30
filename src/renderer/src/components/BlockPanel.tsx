@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { AlertTriangle, BookPlus, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Scissors, Trash2, Type } from 'lucide-react'
+import { AlertTriangle, BookPlus, Pipette, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Scissors, Trash2, Type } from 'lucide-react'
 import type { Block, BlockKind, TextPath, TextStyle } from '../../../shared/types'
 import { analyzeSfx, maxLetters } from '../lib/sfxfit'
 import { get, set, toast, useStore } from '../store'
@@ -11,6 +11,7 @@ import { addFonts } from '../lib/fonts'
 import { cleanText, ocrBlock } from '../lib/autotext'
 import { SOURCE_LABEL, glossaryIssues, suggest, toggleConfirm } from '../lib/translate'
 import { splitBlock } from '../lib/split'
+import { originalColors, pagePixels } from '../lib/lettering'
 
 const KINDS: { id: BlockKind; label: string }[] = [
   { id: 'bubble', label: 'Speech bubble' },
@@ -327,6 +328,9 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
           <input type="color" value={st.strokeColor} onChange={(e) => style({ strokeColor: e.target.value }, 'scolor')} />
           <input className="num" type="number" min={0} max={40} value={st.strokeWidth} onChange={(e) => style({ strokeWidth: Math.max(0, +e.target.value || 0) }, 'sw')} />
         </label>
+        <button className="btn small" title="Use the colours of the original Japanese lettering (text and outline)" onClick={() => matchColors(block)}>
+          <Pipette size={13} /> Original
+        </button>
       </div>
       <div className="row">
         <label className="opt grow">
@@ -525,6 +529,20 @@ function SfxTools({ block }: { block: Block }) {
       </span>
     </div>
   )
+}
+
+/** Take the text and outline colours from the original lettering under the box. */
+function matchColors(block: Block): void {
+  const img = pagePixels()
+  if (!img) return
+  const c = originalColors(img, block.textRect ?? block)
+  if (!c) {
+    updateBlockStyle(block.id, { color: '#000000', strokeWidth: 0 })
+    toast('The original is dark text on a light background: black text, no outline.')
+    return
+  }
+  updateBlockStyle(block.id, c)
+  toast(`Matched the original: text ${c.color}${c.strokeWidth ? `, outline ${c.strokeColor}` : ''}`, { kind: 'success', ms: 2500 })
 }
 
 /** Switch a box to bubble fitting, tracing the bubble around it first if it isn't known yet. */

@@ -92,19 +92,24 @@ function parseBoxes(blk: Float32Array, ratio: number, w: number, h: number): { r
  * Row-by-row inside of a flood-filled bubble, inset from the outline so letters keep clear of it.
  * Each row keeps its longest run, so a tail or a gap in the outline doesn't widen it.
  */
-function shapeFromMask(m: MaskResult, W: number): BubbleShape | null {
+export function shapeFromMask(m: MaskResult, W: number, opts: { bridge?: number } = {}): BubbleShape | null {
   const bw = m.maxX - m.minX + 1
   const bh = m.maxY - m.minY + 1
   const step = Math.max(1, Math.round(bh / 120))
+  // `bridge`: runs closer than this are one run (two joined bubbles separated only by their outline).
+  const bridge = opts.bridge ?? 0
   const raw: [number, number][] = []
   for (let y = m.minY; y <= m.maxY; y += step) {
     let best: [number, number] = [0, 0]
     let start = -1
+    let end = -1
     for (let x = m.minX; x <= m.maxX + 1; x++) {
       const on = x <= m.maxX && m.mask[y * W + x] === 1
-      if (on && start < 0) start = x
-      else if (!on && start >= 0) {
-        if (x - start > best[1] - best[0]) best = [start, x]
+      if (on) {
+        if (start < 0) start = x
+        end = x + 1
+      } else if (start >= 0 && (x - end >= bridge || x > m.maxX)) {
+        if (end - start > best[1] - best[0]) best = [start, end]
         start = -1
       }
     }

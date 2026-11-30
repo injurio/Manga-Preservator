@@ -6,6 +6,8 @@ import { get, set, toast, useStore } from '../store'
 import { engine, type Pt } from '../lib/engine'
 import { commitBlocks, commitClean, defaultStyle, newBlockId, previewBlocks } from '../lib/session'
 import { runRedraw } from '../lib/redraw'
+import { magnetAt, markMissedText } from '../lib/marktool'
+import { shapeOutline } from '../lib/outline'
 
 type Corner = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w'
 
@@ -14,6 +16,7 @@ type Drag =
   | { type: 'paint' }
   | { type: 'mask' }
   | { type: 'create'; start: Pt }
+  | { type: 'mark'; start: Pt }
   | { type: 'move'; id: string; start: Pt; orig: Block; before: Block[] }
   | { type: 'resize'; id: string; corner: Corner; start: Pt; orig: Block; before: Block[] }
 
@@ -151,9 +154,13 @@ export function CanvasView({ hidden }: { hidden: boolean }) {
         set({ selectedId: null })
         return
       case 'block':
+      case 'mark':
         vp.setPointerCapture(e.pointerId)
-        drag.current = { type: 'create', start: p }
+        drag.current = { type: s.tool === 'mark' ? 'mark' : 'create', start: p }
         setDraft({ x: p.x, y: p.y, w: 0, h: 0 })
+        return
+      case 'magnet':
+        void magnetAt(p, e.shiftKey)
         return
       case 'brush':
       case 'eraser':
@@ -219,7 +226,7 @@ export function CanvasView({ hidden }: { hidden: boolean }) {
       engine.strokeTo(p)
     } else if (d.type === 'mask') {
       engine.maskTo(p)
-    } else if (d.type === 'create') {
+    } else if (d.type === 'create' || d.type === 'mark') {
       setDraft(rectFrom(d.start, p))
     } else if (d.type === 'move') {
       const dx = Math.round(p.x - d.start.x)
@@ -243,7 +250,10 @@ export function CanvasView({ hidden }: { hidden: boolean }) {
       // Shift keeps adding strokes; otherwise redraw right away (if enabled).
       if (get().settings.autoRedraw && !e.shiftKey && !engine.maskEmpty) void runRedraw()
     }
-    else if (d.type === 'create') {
+    else if (d.type === 'mark') {
+      setDraft(null)
+      void markMissedText(rectFrom(d.start, toImage(e)))
+    } else if (d.type === 'create') {
       const r = rectFrom(d.start, toImage(e))
       setDraft(null)
       if (r.w < 8 || r.h < 8) return
@@ -285,7 +295,7 @@ export function CanvasView({ hidden }: { hidden: boolean }) {
       : 'grab'
     : brushCursor
       ? 'none'
-      : tool === 'block'
+      : tool === 'block' || tool === 'mark'
         ? 'crosshair'
         : tool === 'select'
           ? 'default'
@@ -341,7 +351,16 @@ export function CanvasView({ hidden }: { hidden: boolean }) {
             ))}
           </div>
         )}
-        {draft && <div className="box draft" style={{ left: draft.x, top: draft.y, width: draft.w, height: draft.h }} />}
+        {layers.boxes && !showOriginal && (
+          <svg className="bubble-outlines" width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>
+            {blocks.map((b) =>
+              b.bubble && (tool === 'magnet' || b.id === selectedId) ? (
+                <path key={b.id} d={shapeOutline(b.bubble)} className={b.id === selectedId ? 'sel' : ''} />
+              ) : null
+            )}
+          </svg>
+        )}
+        {draft && <div className={`box draft ${tool === 'mark' ? 'mark' : ''}`} style={{ left: draft.x, top: draft.y, width: draft.w, height: draft.h }} />}
         {brushCursor && hover && !panning && (
           <div
             className="brush-cursor"

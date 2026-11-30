@@ -3,7 +3,8 @@ import { get, set, toast } from '../store'
 import { engine, preparePage } from './engine'
 import { detectText, ocrTensor, overlapFraction, padRect, type DetectedRegion } from './detect'
 import { inpaintMask, textMaskFor } from './inpaint'
-import { commitBlocks, commitClean, defaultStyle, flush, newBlockId, openPage, setProject } from './session'
+import { commitBlocks, commitClean, flush, newBlockId, openPage, setProject } from './session'
+import { pagePixels, styleForText } from './lettering'
 
 /** Text masks of pages detected this session, so cleaning doesn't need to re-run the detector. */
 const masks = new Map<string, HTMLCanvasElement>()
@@ -37,7 +38,7 @@ export function cancelJob(): void {
   if (job) set({ job: { ...job, cancelled: true, label: 'Stopping…' } })
 }
 
-function regionToBlock(r: DetectedRegion): Block {
+function regionToBlock(r: DetectedRegion, img: ImageData | null): Block {
   return {
     id: newBlockId(),
     kind: r.sfx ? 'sfx' : r.inBubble ? 'bubble' : 'caption',
@@ -48,7 +49,7 @@ function regionToBlock(r: DetectedRegion): Block {
     translation: '',
     status: 'untranslated',
     note: '',
-    style: defaultStyle()
+    style: styleForText(img, r.text)
   }
 }
 
@@ -118,7 +119,8 @@ export function detectCurrentPage(): Promise<void> {
       toast(wanted.length ? 'No new text found. Every detected area already has a box.' : 'No text found on this page.')
       return
     }
-    const added = fresh.map(regionToBlock)
+    const img = pagePixels()
+    const added = fresh.map((r) => regionToBlock(r, img))
     commitBlocks([...get().blocks, ...added])
     const sfxN = added.filter((b) => b.kind === 'sfx').length
     const textN = added.length - sfxN
@@ -237,6 +239,46 @@ export function cleanText(ids?: string[], force = false, ai = false): Promise<vo
   })
 }
 
+/**
+ * Erase lettering the detector missed (the Missed text tool): `letters` marks the letter pixels inside `r`
+ * (row by row). Plain backgrounds get a flat fill; artwork is redrawn by the AI model when it's installed.
+ */
+export function eraseLettering(r: Rect, letters: Uint8Array): Promise<void> {
+  return guarded(async () => {
+    const pageId = get().pageId
+    if (!pageId || !engine.ready) return
+    const c = document.createElement('canvas')
+    c.width = engine.width
+    c.height = engine.height
+    const ctx = c.getContext('2d')!
+    const part = ctx.createImageData(r.w, r.h)
+    for (let i = 0; i < letters.length; i++) if (letters[i]) part.data[i * 4 + 3] = 255
+    ctx.putImageData(part, r.x, r.y)
+    // What the detector saw there too, when it ran this session.
+    const seg = masks.get(pageId)
+    if (seg) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(r.x, r.y, r.w, r.h)
+      ctx.clip()
+      ctx.drawImage(seg, 0, 0)
+      ctx.restore()
+    }
+    const flat = engine.paintTextMask(c, r, { grow: 2 })
+    if (flat.ok) return void commitClean(flat.patch)
+    if (!(await inpaintInstalled())) {
+      toast('This text is over artwork. Get the AI redraw model to erase it, or paint over it with the Redraw brush (R).', {
+        ms: 9000,
+        action: { label: 'Get model', run: () => set({ dialog: 'models' }) }
+      })
+      return
+    }
+    startJob('Redrawing the artwork behind the text…', 1)
+    const patch = await inpaintMask(textMaskFor(c, [r], 3), (d, t) => stepJob(d / Math.max(1, t)), () => get().pageId === pageId)
+    commitClean(patch)
+  })
+}
+
 /** Run any AI task with the shared busy guard, progress bar and missing-model handling. */
 export const runGuarded = guarded
 export { startJob, stepJob }
@@ -303,7 +345,8 @@ async function detectAllWork(opts: { auto?: boolean; quiet?: boolean } = {}): Pr
       prep.clean?.close()
       const res = await detectText(c, dir, { sfx: wantSfx() })
       masks.set(pid, res.mask)
-      const blocks = keepWanted(res.regions).map(regionToBlock)
+      const img = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height)
+      const blocks = keepWanted(res.regions).map((r) => regionToBlock(r, img))
       if (settings.autoOcr) {
         for (let j = 0; j < blocks.length; j++) {
           if (jobCancelled()) break

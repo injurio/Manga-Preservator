@@ -685,6 +685,27 @@ kbd {
   border-style: solid;
   pointer-events: none;
 }
+.box.draft.mark {
+  border-color: rgba(255, 196, 0, 0.95);
+  background: rgba(255, 196, 0, 0.12);
+}
+.bubble-outlines {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.bubble-outlines path {
+  fill: rgba(79, 197, 138, 0.08);
+  stroke: rgba(79, 197, 138, 0.9);
+  stroke-width: calc(1.5px * var(--iz));
+  stroke-dasharray: calc(5px * var(--iz)) calc(3px * var(--iz));
+}
+.bubble-outlines path.sel {
+  fill: rgba(79, 197, 138, 0.14);
+  stroke-dasharray: none;
+}
 .box-label {
   position: absolute;
   left: 0;

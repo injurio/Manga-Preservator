@@ -7,6 +7,8 @@ const GROUPS: [string, [string, string][]][] = [
     [
       ['V', 'Select / move boxes'],
       ['T', 'Text box'],
+      ['A', 'Missed text: drag around text the detector missed'],
+      ['M', 'Bubble magnet: click a bubble to snap its box (Shift+click adds a joined bubble)'],
       ['W', 'Bubble cleaner (one click)'],
       ['G', 'Fill'],
       ['B', 'Brush'],
