@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BookA, CheckCircle2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
 import type { ApiKeyInfo, CastMember, FlashModel, GlossaryEntry, TranslatorStatus } from '../../../shared/types'
+import { sameFlashModel } from '../../../shared/flash'
 import { get, set, toast, updateSettings, useStore } from '../store'
 import { activeProviders } from '../lib/translate'
 import { setProject } from '../lib/session'
@@ -211,7 +212,7 @@ function FlashModelPicker() {
         setModels(list)
         // Keys can be limited to a pool: switch to an available model if the saved one isn't offered.
         if (list.length && !list.some((m) => m.id === model)) {
-          const pick = list.find((m) => m.id === 'gpt-6.2-sol-official') ?? list[0]
+          const pick = sameFlashModel(list, model) ?? sameFlashModel(list, 'gpt-6.2-sol-official') ?? list[0]
           updateSettings({ flashModel: pick.id })
           void window.api.setFlashModel(pick.id)
         }

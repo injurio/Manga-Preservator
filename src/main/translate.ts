@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import type { ApiKeyInfo, Candidate, FlashModel, KeyService, Project, Provider, TranslateRequest, TranslateResponse, TranslatorStatus } from '../shared/types'
+import { sameFlashModel } from '../shared/flash'
 import { getSecret, hasSecret } from './secrets'
 import { keyValue, listKeys, markKey, switchFrom, type KeyReport } from './keys'
 import { isInstalled } from './models'
@@ -355,7 +356,7 @@ async function currentFlashModel(key: string): Promise<FlashModel | undefined> {
     if (!list) return undefined
     flashModelList = { key, at: Date.now(), list }
   }
-  const model = flashModelList.list.find((m) => m.id === flashModel)
+  const model = sameFlashModel(flashModelList.list, flashModel)
   if (!model) {
     flashModelList = null
     throw new Error(`Flash AI: model "${flashModel}" is not available for this key. Pick another model.`)
@@ -381,7 +382,7 @@ async function askFlashWith<T>(key: string, o: AskOptions<T>): Promise<T> {
     {
       method: 'POST',
       body: JSON.stringify({
-        model: flashModel,
+        model: model?.id ?? flashModel,
         reasoning_effort: o.effort,
         messages: [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content }],
         response_format: { type: 'json_schema', json_schema: { name: o.name, strict: true, schema } }

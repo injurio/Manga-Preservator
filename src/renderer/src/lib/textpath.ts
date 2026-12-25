@@ -56,7 +56,8 @@ function place(ctx: CanvasRenderingContext2D, chars: string[], style: TextStyle,
       break
     }
     case 'arc': {
-      const span = Math.abs(c) * Math.PI // up to a half circle
+      // Up to a half circle, but never so tight that the feet of a short word's letters run into each other.
+      const span = Math.min(Math.abs(c) * Math.PI, total / (size * 1.3))
       if (span < 0.03) {
         chars.forEach((ch, i) => out.push({ ch, x: centres[i], y: 0, angle: 0, w: widths[i] }))
         break

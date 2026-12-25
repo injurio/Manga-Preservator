@@ -300,7 +300,9 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      // Long runs and autosave keep their pace while the window is minimised or covered.
+      backgroundThrottling: false
     }
   })
   win.once('ready-to-show', () => win?.show())

@@ -50,6 +50,37 @@ export function sizePage(blocks: Block[], pageW: number): Block[] {
 const hits = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 
 /**
+ * Neighbouring boxes without a traced outline can overlap at a corner, and their English would print over each
+ * other. Share the overlap out along the direction that costs the two boxes least. Only `ids` are changed.
+ */
+export function partBoxes(blocks: Block[], ids: Set<string>): Block[] {
+  const out = blocks.map((b) => ({ ...b }))
+  const free = (b: Block): boolean => b.kind !== 'sfx' && !b.bubble
+  for (let i = 0; i < out.length; i++)
+    for (let j = i + 1; j < out.length; j++) {
+      const [a, b] = [out[i], out[j]]
+      if (!free(a) || !free(b) || !hits(a, b)) continue
+      const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+      const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+      const across = ox / Math.min(a.w, b.w) < oy / Math.min(a.h, b.h)
+      // One mostly inside the other is not a corner; leave that to a person.
+      if ((across ? ox / Math.min(a.w, b.w) : oy / Math.min(a.h, b.h)) > 0.45) continue
+      const [pos, len] = across ? (['x', 'w'] as const) : (['y', 'h'] as const)
+      const both = ids.has(a.id) && ids.has(b.id)
+      const over = across ? ox : oy
+      const first = a[pos] <= b[pos] ? a : b
+      const second = first === a ? b : a
+      const cut = both ? Math.floor(over / 2) : ids.has(first.id) ? over : 0
+      if (ids.has(first.id)) first[len] -= cut
+      if (ids.has(second.id)) {
+        second[pos] += over - cut
+        second[len] -= over - cut
+      }
+    }
+  return out.map((b, i) => (ids.has(b.id) ? b : blocks[i]))
+}
+
+/**
  * Text outside bubbles: vertical Japanese leaves a tall, narrow box that would squeeze English. Widen it to a
  * shape English reads well in, staying on the page and clear of the other lettering. The area of plain
  * background around the text may be used freely; over artwork the box grows less.

@@ -7,7 +7,7 @@ import { letterMask, letterSfx, subtitleSfx, type LetterMask } from './sfxauto'
 import { isFirmReading, looksLikeSfx, lookupSfx, type SfxEntry } from './sfxdict'
 import { fitLettering } from './sfxfit'
 import { pageParts, partOf } from './pageparts'
-import { roomForEnglish, sizePage } from './sizing'
+import { partBoxes, roomForEnglish, sizePage } from './sizing'
 
 /** Everything known about a page while its boxes are being worked out. */
 export interface PageScan {
@@ -37,7 +37,12 @@ function dressSfx(b: Block, scan: PageScan, read: { english: string; meaning: st
     }
   }
   if (get().settings.sfxMode === 'subtitle') return subtitleSfx(out)
-  return letterSfx(out, scan.img, sfxMaskOf(scan.img, out, scan.seg), read?.feel ?? entry?.feel ?? 'impact', others)
+  const letters = sfxMaskOf(scan.img, out, scan.seg)
+  // The letters can't be told from the artwork: erasing would take the drawing along, so keep it and add a subtitle.
+  // A tiny effect holds little but its letters, so there is nothing to lose.
+  const t = areaOf(out)
+  if (!letters.sure && t.w * t.h > scan.img.width ** 2 * 0.008) return subtitleSfx(out)
+  return letterSfx(out, scan.img, letters, read?.feel ?? entry?.feel ?? 'impact', others)
 }
 
 /** Read one effect offline: manga-ocr on the plain, inverted and straightened crop, trusting known effects most. */
@@ -95,6 +100,18 @@ async function askVision(scan: PageScan, blocks: Block[]): Promise<{ items: Read
     if (/NO_VISION/.test(String(e))) return null
     throw e
   }
+}
+
+/** Side by side or overlapping, with at most a small gap. */
+const touches = (a: Rect, b: Rect): boolean => {
+  const gap = Math.min(a.w, a.h) * 0.4
+  return a.x - gap < b.x + b.w && b.x - gap < a.x + a.w && a.y - gap < b.y + b.h && b.y - gap < a.y + a.h
+}
+
+const unionRect = (a: Rect, b: Rect): Rect => {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
 }
 
 /** Tighten a box the AI pointed at (it is only roughly right) to the letters in it. */
@@ -158,6 +175,10 @@ export async function finishBoxes(scan: PageScan, fresh: Block[], existing: Bloc
       if (!(rect.w > 5 && rect.h > 5) || rect.x > W || rect.y > H || rect.x < -20 || rect.y < -20) return null
       return clampRect(rect, W, H)
     }
+    // The AI's box is only a hint: one stretched over a character or over other text would get artwork erased.
+    const wanted = all.filter((_, i) => !items.some((it) => it.n === i + 1 && (it.kind === 'art' || it.kind === 'sign')))
+    const coversText = (r: Rect, self?: Block): boolean => wanted.some((o) => o.id !== self?.id && overlapFraction(r, areaOf(o)) > 0.3)
+    const size = (r: Rect): number => r.w * r.h
     const reads = new Map<string, ReadPageItem>()
     const gone = new Set<string>()
     for (const it of items) {
@@ -175,8 +196,14 @@ export async function finishBoxes(scan: PageScan, fresh: Block[], existing: Bloc
         const source = it.japanese.trim() || b.source
         if (it.kind !== 'sfx') return { ...b, source, kind: b.kind === 'sfx' ? 'caption' : b.kind }
         // The box may cover only part of the effect; the AI then gives the whole of it.
-        const whole = toPage(it)
-        const t = whole && overlapFraction(whole, areaOf(b)) > 0.5 && whole.w * whole.h > areaOf(b).w * areaOf(b).h * 1.3 ? snapBox(scan, whole) : areaOf(b)
+        const now = areaOf(b)
+        const hint = toPage(it)
+        const whole = hint && overlapFraction(hint, now) > 0.5 ? unionRect(hint, now) : null
+        const grows = whole && size(whole) > size(now) * 1.15 && size(whole) < size(now) * 4
+        let t = grows && !coversText(whole, b) ? snapBox(scan, whole) : now
+        // A closing ！ or ー boxed on its own and folded into this effect by the AI belongs to its area.
+        const end = /[！!？?ー…]$/.test(source) && all.find((o) => gone.has(o.id) && /^[！!？?ー．.…・\s]+$/.test(o.source) && touches(areaOf(o), t))
+        if (end) t = unionRect(t, areaOf(end))
         return { ...b, source, kind: 'sfx' as const, textRect: t }
       })
     // Lettering nothing had found yet.
@@ -185,6 +212,7 @@ export async function finishBoxes(scan: PageScan, fresh: Block[], existing: Bloc
       const rough = toPage(it)
       if (!rough) continue
       const taken = [...existing, ...out].map(areaOf)
+      if (coversText(rough)) continue
       if (taken.some((t) => overlapFraction(t, rough) > 0.4)) continue
       const text = snapBox(scan, rough)
       if (taken.some((t) => overlapFraction(t, text) > 0.5)) continue
@@ -220,7 +248,7 @@ export async function finishBoxes(scan: PageScan, fresh: Block[], existing: Bloc
     }
     out = done
   }
-  const sized = sizePage([...existing, ...out], W)
   const ids = new Set(out.map((b) => b.id))
+  const sized = sizePage(partBoxes([...existing, ...out], ids), W)
   return { blocks: sized.filter((b) => ids.has(b.id)), dropped, error }
 }

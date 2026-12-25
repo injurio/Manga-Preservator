@@ -88,9 +88,14 @@ function tokenize(text: string): string[] {
   marked.split('\n').forEach((p, i) => {
     if (i) out.push('\n')
     for (const word of p.split(/\s+/).filter(Boolean)) {
-      const strong = /^\u0002[^\u0003]*\u0003$/.test(word)
-      const parts = (strong ? word.slice(1, -1) : word).split(/(?<=[\p{L}\p{N}][-–—…])(?=[\p{L}\p{N}])/u)
-      parts.forEach((part, j) => out.push((j ? GLUE : '') + (strong ? ON + part + OFF : part)))
+      const parts = word.split(/(?<=[\p{L}\p{N}][-–—…])(?=[\p{L}\p{N}])/u)
+      // Emphasis that spans a split (**fake-out**.) is closed and opened again, so every part has both marks.
+      let strong = false
+      parts.forEach((part, j) => {
+        const start = strong ? ON : ''
+        strong = part.lastIndexOf(ON) > part.lastIndexOf(OFF) || (strong && !part.includes(OFF))
+        out.push((j ? GLUE : '') + start + part + (strong ? OFF : ''))
+      })
     }
   })
   return out

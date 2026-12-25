@@ -1,3 +1,4 @@
+import { sameFlashModel } from '../../../shared/flash'
 import type { Block, FlashModel } from '../../../shared/types'
 import { get } from '../store'
 import { activeProviders } from './translate'
@@ -24,7 +25,7 @@ async function flashPrice(id: string): Promise<FlashModel | undefined> {
       return undefined
     }
   }
-  return flashModels.list.find((m) => m.id === id)
+  return sameFlashModel(flashModels.list, id)
 }
 
 /**
