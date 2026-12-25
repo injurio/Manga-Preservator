@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, Download, FolderOpen, X } from 'lucide-react'
+import { useState } from 'react'
+import { Download, FolderOpen, X } from 'lucide-react'
 import { set, useStore } from '../store'
 import { flush } from '../lib/session'
+import { QualityCheck } from './QualityCheck'
 import { exportPages, exportScript, type ExportFormat } from '../lib/exporter'
 
 type Scope = 'all' | 'done' | 'current'
@@ -15,7 +16,6 @@ export function ExportDialog() {
   const [cbz, setCbz] = useState(true)
   const [script, setScript] = useState(false)
   const [stitch, setStitch] = useState(project.readingDirection === 'ltr')
-  const [open, setOpen] = useState<{ boxes: number; pages: number } | null>(null)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [result, setResult] = useState<{ dir: string; cbz?: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -24,23 +24,6 @@ export function ExportDialog() {
     scope === 'all' ? project.pages : scope === 'done' ? project.pages.filter((p) => p.done) : project.pages.filter((p) => p.id === pageId)
   const busy = progress !== null && !result && !error
 
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      await flush()
-      let boxes = 0
-      let pg = 0
-      for (const p of pages) {
-        const n = (await window.api.readPageData(project.id, p.id)).blocks.filter((b) => b.status !== 'confirmed').length
-        boxes += n
-        if (n) pg++
-      }
-      if (alive) setOpen({ boxes, pages: pg })
-    })()
-    return () => {
-      alive = false
-    }
-  }, [scope, project.id])
   const close = (): void => {
     if (!busy) set({ dialog: null })
   }
@@ -122,15 +105,7 @@ export function ExportDialog() {
           </label>
         </div>
         <p className="muted small">PNG keeps every pixel (best for archiving). JPG/WEBP files are smaller for sharing.</p>
-        {open && open.boxes > 0 && (
-          <div className="export-warn">
-            <AlertTriangle size={15} />
-            <span>
-              {open.boxes} box{open.boxes === 1 ? '' : 'es'} on {open.pages} page{open.pages === 1 ? '' : 's'} not confirmed yet. They will be exported as
-              they are.
-            </span>
-          </div>
-        )}
+        {!result && !busy && <QualityCheck project={project} pages={pages} />}
         {progress && (
           <div className="export-progress">
             <div className="progress big">

@@ -1,7 +1,8 @@
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { shell } from 'electron'
-import type { PageData, PageMeta, Project, ProjectSummary } from '../shared/types'
+import type { CastMember, PageData, PageMeta, Project, ProjectSummary } from '../shared/types'
+import { DEFAULT_STYLE } from '../shared/types'
 import { assertId, newId, projectDir, projectsRoot } from './paths'
 
 const projectFile = (id: string): string => join(projectDir(id), 'project.json')
@@ -80,7 +81,10 @@ export async function createProject(name: string): Promise<Project> {
     name: name.trim().slice(0, 120) || 'Untitled',
     createdAt: Date.now(),
     updatedAt: Date.now(),
-    pages: []
+    pages: [],
+    // The bundled comic font looks the same on every computer. Older projects keep the style they have.
+    defaultStyle: { ...DEFAULT_STYLE, fontFamily: 'Comic Neue', bold: true },
+    detectSfx: true
   }
   await writeAtomic(join(dir, 'project.json'), JSON.stringify(p, null, 2))
   return p
@@ -103,7 +107,14 @@ export async function deleteProject(id: string): Promise<void> {
   await shell.trashItem(projectDir(id))
 }
 
-export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics' | 'bubblesOnly' | 'autoDetect' | 'detectSfx'>>): Promise<Project> {
+/** At most 40 characters with short notes, so the AI's context stays small. */
+export const cleanCast = (cast: CastMember[]): CastMember[] =>
+  cast
+    .filter((c) => c && typeof c.name === 'string' && c.name.trim())
+    .slice(0, 40)
+    .map((c) => ({ name: c.name.trim().slice(0, 80), note: String(c.note ?? '').trim().slice(0, 240) }))
+
+export async function updateProjectSettings(id: string, patch: Partial<Pick<Project, 'defaultStyle' | 'readingDirection' | 'glossary' | 'guide' | 'honorifics' | 'cast' | 'bubblesOnly' | 'autoDetect' | 'detectSfx'>>): Promise<Project> {
   return mutateProject(id, (p) => {
     if (patch.defaultStyle) p.defaultStyle = patch.defaultStyle
     if (patch.readingDirection === 'rtl' || patch.readingDirection === 'ltr') p.readingDirection = patch.readingDirection
@@ -112,6 +123,7 @@ export async function updateProjectSettings(id: string, patch: Partial<Pick<Proj
         .filter((g) => g && typeof g.source === 'string' && typeof g.target === 'string')
         .map((g) => ({ id: String(g.id), source: g.source.slice(0, 200), target: g.target.slice(0, 200), note: g.note?.slice(0, 300) }))
     }
+    if (Array.isArray(patch.cast)) p.cast = cleanCast(patch.cast)
     if (typeof patch.guide === 'string') p.guide = patch.guide.slice(0, 8000)
     if (patch.honorifics === 'keep' || patch.honorifics === 'drop') p.honorifics = patch.honorifics
     if (typeof patch.bubblesOnly === 'boolean') p.bubblesOnly = patch.bubblesOnly
@@ -133,6 +145,7 @@ export async function deletePages(id: string, pageIds: string[]): Promise<Projec
   const removed: PageMeta[] = []
   const p = await mutateProject(id, (proj) => {
     const set = new Set(pageIds)
+    for (const pid of pageIds) if (proj.story) delete proj.story[pid]
     removed.push(...proj.pages.filter((x) => set.has(x.id)))
     proj.pages = proj.pages.filter((x) => !set.has(x.id))
   })

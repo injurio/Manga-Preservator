@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { FlashModel, Provider, UpdateState, ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
+import type { ApiKeyInfo, KeyService, CastMember, LayoutBox, ReadPageItem, ReadPageRequest, FlashModel, Provider, UpdateState, ProjectOptions, TranslateRequest, TranslateResponse, TranslatorStatus, GlossaryEntry, Accelerator, DetectOutput, ModelId, ModelStatus, FontInfo, ImportResult, PageData, Project, ProjectSummary, TextStyle } from '../shared/types'
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>
 
@@ -47,6 +47,7 @@ const api = {
   cancelModelDownload: (id: ModelId) => invoke<void>('models:cancel', id),
   setAccelerator: (a: Accelerator) => invoke<void>('ai:setAccelerator', a),
   detect: (image: Float32Array) => invoke<DetectOutput>('ai:detect', image),
+  layout: (image: Float32Array) => invoke<LayoutBox[]>('ai:layout', image),
   ocr: (pixels: Float32Array) => invoke<string>('ai:ocr', pixels),
   inpaint: (image: Float32Array, mask: Float32Array) => invoke<Float32Array>('ai:inpaint', image, mask),
   warmInpaint: () => invoke<boolean>('ai:warmInpaint'),
@@ -56,15 +57,21 @@ const api = {
     return () => ipcRenderer.removeListener('models:progress', handler)
   },
 
-  setTranslation: (id: string, patch: { glossary?: GlossaryEntry[]; guide?: string; honorifics?: 'keep' | 'drop' }) =>
+  setTranslation: (id: string, patch: { glossary?: GlossaryEntry[]; guide?: string; honorifics?: 'keep' | 'drop'; cast?: CastMember[] }) =>
     invoke<Project>('projects:setTranslation', id, patch),
   translatorStatus: () => invoke<TranslatorStatus>('translate:status'),
-  setApiKey: (name: 'anthropic' | 'deepl' | 'flash', key: string | null) => invoke<TranslatorStatus>('translate:setKey', name, key),
+  apiKeys: () => invoke<ApiKeyInfo[]>('keys:list'),
+  addApiKey: (service: KeyService, key: string, label?: string, expires?: string) => invoke<ApiKeyInfo>('keys:add', service, key, label, expires),
+  editApiKey: (id: string, patch: { label?: string; expires?: string | null }) => invoke<ApiKeyInfo[]>('keys:edit', id, patch),
+  chooseApiKey: (id: string) => invoke<ApiKeyInfo[]>('keys:choose', id),
+  removeApiKey: (id: string) => invoke<ApiKeyInfo[]>('keys:remove', id),
+  checkApiKeys: (id?: string) => invoke<{ keys: ApiKeyInfo[]; error?: string }>('keys:check', id),
+  setAutoSwitchKeys: (on: boolean) => invoke<void>('keys:autoSwitch', on),
   setClaudeModel: (m: string) => invoke<void>('translate:setModel', m),
-  testTranslator: (p: 'claude' | 'deepl' | 'flash') => invoke<string>('translate:test', p),
   setFlashModel: (m: string) => invoke<void>('translate:setFlashModel', m),
   flashModels: () => invoke<FlashModel[]>('translate:flashModels'),
   translatePage: (req: TranslateRequest) => invoke<TranslateResponse>('translate:page', req),
+  readPage: (req: ReadPageRequest) => invoke<ReadPageItem[]>('translate:readPage', req),
   findTerms: (req: { projectId: string; providers: Provider[]; lines: { source: string; translation: string }[] }) =>
     invoke<{ source: string; target: string; note?: string }[]>('translate:findTerms', req),
   addToMemory: (projectId: string, pairs: { source: string; translation: string }[]) => invoke<void>('tm:add', projectId, pairs),

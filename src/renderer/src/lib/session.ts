@@ -30,7 +30,10 @@ function push(e: Entry): void {
 export const newBlockId = (): string => Math.random().toString(36).slice(2, 10)
 
 export function defaultStyle(): TextStyle {
-  return { ...DEFAULT_STYLE, ...(get().project?.defaultStyle ?? {}) }
+  const own = get().project?.defaultStyle
+  // Sizes follow the original lettering unless the project style was saved with a size of its own.
+  const autoSize = own?.autoSize ?? (!own || own.fontSize === DEFAULT_STYLE.fontSize)
+  return { ...DEFAULT_STYLE, ...(own ?? {}), autoSize }
 }
 
 // ---------- autosave ----------

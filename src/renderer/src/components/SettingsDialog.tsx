@@ -60,6 +60,19 @@ export function SettingsDialog() {
               <input type="checkbox" checked={s.matchColors !== false} onChange={(e) => updateSettings({ matchColors: e.target.checked })} /> Match the
               original text colour
             </label>
+            <label className="opt" title="One request per page to Claude or Flash AI, if set up. Without it, sound effects are read offline, less reliably.">
+              <input type="checkbox" checked={s.aiRead !== false} onChange={(e) => updateSettings({ aiRead: e.target.checked })} /> Let the AI translator
+              look at the page: reads sound effects, finds missed text, fixes OCR (uses credits)
+            </label>
+          </div>
+          <span>Sound effects</span>
+          <div className="segmented" title="What automatic lettering does with sound effects">
+            <button className={s.sfxMode !== 'subtitle' ? 'active' : ''} onClick={() => updateSettings({ sfxMode: 'replace' })}>
+              Replace with English
+            </button>
+            <button className={s.sfxMode === 'subtitle' ? 'active' : ''} onClick={() => updateSettings({ sfxMode: 'subtitle' })}>
+              Keep art, add subtitle
+            </button>
           </div>
           {project && (
             <>

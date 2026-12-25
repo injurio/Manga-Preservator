@@ -6,6 +6,11 @@ import { textMaskOf } from './autotext'
 export interface SfxFit {
   style: Partial<TextStyle>
   summary: string
+  /** Middle, length (along the run) and thickness of the lettering, in page pixels. */
+  cx: number
+  cy: number
+  len: number
+  thick: number
 }
 
 /**
@@ -69,8 +74,11 @@ function inkPoints(b: Block): { xs: number[]; ys: number[] } | null {
  */
 export function analyzeSfx(b: Block): SfxFit | null {
   const pts = inkPoints(b)
-  if (!pts) return null
-  const { xs, ys } = pts
+  return pts && fitLettering(pts.xs, pts.ys)
+}
+
+/** The same, from the letters' pixels (page coordinates). */
+export function fitLettering(xs: number[], ys: number[]): SfxFit {
   const N = xs.length
   let mx = 0
   let my = 0
@@ -167,7 +175,9 @@ export function analyzeSfx(b: Block): SfxFit | null {
 
   style.path = path
   style.curve = curve
-  return { style, summary: notes.join(', ') || 'straight' }
+  const um = (uMin + uMax) / 2
+  const vm = (vMin + vMax) / 2
+  return { style, summary: notes.join(', ') || 'straight', cx: mx + um * ux - vm * uy, cy: my + um * uy + vm * ux, len, thick }
 }
 
 /** How many English letters fit the box comfortably, for the given arrangement. */

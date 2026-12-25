@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { BookA, CheckCircle2, KeyRound, Plus, Sparkles, Trash2, X } from 'lucide-react'
-import type { FlashModel, GlossaryEntry, TranslatorStatus } from '../../../shared/types'
+import { BookA, CheckCircle2, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
+import type { ApiKeyInfo, CastMember, FlashModel, GlossaryEntry, TranslatorStatus } from '../../../shared/types'
 import { get, set, toast, updateSettings, useStore } from '../store'
 import { activeProviders } from '../lib/translate'
 import { setProject } from '../lib/session'
+import { AddKey, errText, KeyList } from './ApiKeys'
 
 const CLAUDE_MODELS: { id: string; label: string }[] = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (best quality)' },
@@ -46,153 +47,58 @@ export function TranslationDialog() {
   )
 }
 
-type KeyName = 'anthropic' | 'deepl' | 'flash'
-const testName = (k: KeyName): 'claude' | 'deepl' | 'flash' => (k === 'anthropic' ? 'claude' : k)
-const KEY_LABEL: Record<KeyName, string> = { anthropic: 'Claude', deepl: 'DeepL', flash: 'Flash AI' }
-const errText = (e: unknown): string => String(e).replace(/^Error:\s*(Error invoking remote method '[^']+': )?(Error: )?/, '')
-
-function KeyField({ name, label, has, onChange }: { name: KeyName; label: string; has: boolean; onChange: (s: TranslatorStatus) => void }) {
-  const [value, setValue] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
-  const save = async (): Promise<void> => {
-    onChange(await window.api.setApiKey(name, value))
-    setValue('')
-    setMsg('Saved (encrypted on this PC).')
-  }
-  const test = async (): Promise<void> => {
-    setMsg('Testing…')
-    try {
-      setMsg(await window.api.testTranslator(testName(name)))
-    } catch (e) {
-      setMsg(errText(e))
-    }
-  }
-  return (
-    <div className="col">
-      <div className="row">
-        <KeyRound size={15} className="muted" />
-        {has ? (
-          <>
-            <span className="ok small row">
-              <CheckCircle2 size={14} /> {label} key saved
-            </span>
-            <span className="grow" />
-            <button className="btn small" onClick={() => void test()}>
-              Test
-            </button>
-            <button
-              className="btn small danger"
-              onClick={async () => {
-                onChange(await window.api.setApiKey(name, null))
-                setMsg('Key removed.')
-              }}
-            >
-              Remove
-            </button>
-          </>
-        ) : (
-          <>
-            <input
-              className="input grow"
-              type="password"
-              autoComplete="off"
-              placeholder={`Paste your ${label} API key`}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && value.trim() && void save()}
-            />
-            <button className="btn small primary" disabled={!value.trim()} onClick={() => void save()}>
-              Save
-            </button>
-          </>
-        )}
-      </div>
-      {msg && <span className="muted small">{msg}</span>}
-    </div>
-  )
-}
-
-/** Which service an API key belongs to, from its format. */
-function keyKind(k: string): KeyName | null {
-  const t = k.trim()
-  if (/^fr_[A-Za-z0-9]{24,}$/.test(t)) return 'flash'
-  if (/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(t)) return 'anthropic'
-  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:fx)?$/i.test(t)) return 'deepl'
-  return null
-}
-
-/** Paste any key; the app works out which service it is for, saves it and tests it. */
-function QuickKey({ onChange }: { onChange: (s: TranslatorStatus) => void }) {
-  const [value, setValue] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
-  const kind = keyKind(value)
-  const save = async (raw: string): Promise<void> => {
-    const k = keyKind(raw)
-    if (!k) {
-      setMsg("That doesn't look like a Claude (sk-ant-…), Flash AI (fr_…) or DeepL key.")
-      return
-    }
-    onChange(await window.api.setApiKey(k, raw.trim()))
-    setValue('')
-    const name = KEY_LABEL[k]
-    setMsg(`${name} key saved. Testing…`)
-    try {
-      setMsg(`${name}: ${await window.api.testTranslator(testName(k))}`)
-    } catch (e) {
-      setMsg(errText(e))
-    }
-  }
-  return (
-    <div className="quick-key">
-      <strong>Add an API key</strong>
-      <div className="row">
-        <input
-          className="input grow"
-          type="password"
-          autoComplete="off"
-          placeholder="Paste a Claude (sk-ant-…), Flash AI (fr_…) or DeepL key here"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void save(value)}
-        />
-        <button
-          className="btn small"
-          title="Paste from clipboard and save"
-          onClick={async () => {
-            try {
-              await save(await navigator.clipboard.readText())
-            } catch {
-              setMsg('Could not read the clipboard. Paste into the box instead (Ctrl+V).')
-            }
-          }}
-        >
-          Paste
-        </button>
-        <button className="btn small primary" disabled={!kind} onClick={() => void save(value)}>
-          {kind ? `Save ${KEY_LABEL[kind]} key` : 'Save'}
-        </button>
-      </div>
-      <span className="muted small">
-        {msg ??
-          'Get one at console.anthropic.com (Claude, pay per use), ai.flashright.xyz (Flash AI, credits) or deepl.com/pro-api (DeepL, free plan available). Keys are encrypted on this PC.'}
-      </span>
-    </div>
-  )
-}
-
 function TranslatorsTab() {
   const settings = useStore((s) => s.settings)
   const [st, setSt] = useState<TranslatorStatus | null>(null)
-  useEffect(() => {
+  const [keys, setKeys] = useState<ApiKeyInfo[]>([])
+  const [checking, setChecking] = useState(false)
+  const [checkErr, setCheckErr] = useState<string | null>(null)
+  const show = (list: ApiKeyInfo[]): void => {
+    setKeys(list)
     void window.api.translatorStatus().then(setSt)
+  }
+  const checkAll = async (): Promise<void> => {
+    setChecking(true)
+    const r = await window.api.checkApiKeys().catch((e) => ({ keys: null, error: errText(e) }))
+    if (r.keys) show(r.keys)
+    setCheckErr(r.error ?? null)
+    setChecking(false)
+  }
+  useEffect(() => {
+    void window.api.apiKeys().then((list) => {
+      show(list)
+      // Free calls: nothing is translated. Keys looked at in the last ten minutes are left alone.
+      if (list.some((k) => Date.now() - (k.checkedAt ?? 0) > 600_000)) void checkAll()
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   if (!st) return null
+  const flashInUse = keys.find((k) => k.service === 'flash' && k.active)
   const toggle = (k: keyof typeof settings.translators): void =>
     updateSettings({ translators: { ...settings.translators, [k]: !(settings.translators[k] ?? true) } })
 
   return (
     <div className="col gap">
-      <QuickKey onChange={setSt} />
+      <AddKey onChange={show} />
+      {keys.length > 0 && (
+        <div className="row wrap">
+          <button className="btn small" disabled={checking} onClick={() => void checkAll()}>
+            <RefreshCw size={13} className={checking ? 'spin' : ''} /> {checking ? 'Checking keys…' : 'Check all keys'}
+          </button>
+          <label className="opt" title="Only among keys of the same service. Uses that other key's credits.">
+            <input
+              type="checkbox"
+              checked={!!settings.autoSwitchKeys}
+              onChange={(e) => {
+                updateSettings({ autoSwitchKeys: e.target.checked })
+                void window.api.setAutoSwitchKeys(e.target.checked)
+              }}
+            />{' '}
+            When a key runs out or stops working, continue with my next working key
+          </label>
+          {checkErr && <span className="muted small">{checkErr}</span>}
+        </div>
+      )}
       <p className="muted small">
         Suggestions are only hints. Nothing is used until you pick or write the English and confirm it. Lines you confirm are saved to your
         translation memory and suggested again when the same Japanese comes back.
@@ -204,7 +110,7 @@ function TranslatorsTab() {
           <strong>Claude</strong>
           <span className="muted small">Best quality. Sees the whole page and your glossary, and gives a natural and a literal version.</span>
         </label>
-        <KeyField name="anthropic" label="Anthropic" has={st.claudeKey} onChange={setSt} />
+        <KeyList service="anthropic" keys={keys} onChange={show} />
         <div className="row wrap">
           <select
             className="input small"
@@ -252,8 +158,8 @@ function TranslatorsTab() {
           <strong>Flash AI</strong>
           <span className="muted small">GPT and other chat models through ai.flashright.xyz, paid with Flash AI credits. Same natural + literal suggestions as Claude.</span>
         </label>
-        <KeyField name="flash" label="Flash AI" has={st.flashKey} onChange={setSt} />
-        {st.flashKey && <FlashModelPicker />}
+        <KeyList service="flash" keys={keys} onChange={show} />
+        {flashInUse && flashInUse.state !== 'nomodels' && <FlashModelPicker key={flashInUse.id} />}
         <span className="muted small">Page text, and the image if enabled and the model supports it, are sent to ai.flashright.xyz.</span>
       </div>
 
@@ -263,7 +169,7 @@ function TranslatorsTab() {
           <strong>DeepL</strong>
           <span className="muted small">Good sentence-level machine translation. The free plan covers 500,000 characters a month.</span>
         </label>
-        <KeyField name="deepl" label="DeepL" has={st.deeplKey} onChange={setSt} />
+        <KeyList service="deepl" keys={keys} onChange={show} />
       </div>
 
       <div className="provider">
@@ -463,6 +369,7 @@ function GlossaryTab() {
 function StyleTab() {
   const project = useStore((s) => s.project)
   const [guide, setGuide] = useState(project?.guide ?? '')
+  const [cast, setCast] = useState<CastMember[]>(project?.cast ?? [])
   if (!project) return <p className="muted">Open a project to edit its style guide.</p>
   return (
     <div className="col gap">
@@ -495,13 +402,53 @@ function StyleTab() {
           onChange={(e) => setGuide(e.target.value)}
         />
       </label>
+      <div className="field">
+        <span>Characters (filled in as pages are translated; correct them here and the AI follows)</span>
+        <div className="glossary">
+          {cast.map((c, i) => (
+            <div key={i} className="cast-row">
+              <input className="input" value={c.name} placeholder="Name" onChange={(e) => setCast(cast.map((x, k) => (k === i ? { ...x, name: e.target.value } : x)))} />
+              <input
+                className="input"
+                value={c.note}
+                placeholder="Who they are, how they talk"
+                onChange={(e) => setCast(cast.map((x, k) => (k === i ? { ...x, note: e.target.value } : x)))}
+              />
+              <button className="icon-btn danger" title="Remove" onClick={() => setCast(cast.filter((_, k) => k !== i))}>
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="row">
+          <button className="btn small" onClick={() => setCast([...cast, { name: '', note: '' }])}>
+            <Plus size={14} /> Add character
+          </button>
+        </div>
+      </div>
+      {project.pages.some((p) => project.story?.[p.id]) && (
+        <details className="story">
+          <summary>Story so far (the AI's own notes, one line per translated page)</summary>
+          <ol>
+            {project.pages.map((p, i) =>
+              project.story?.[p.id] ? (
+                <li key={p.id} value={i + 1}>
+                  {project.story[p.id]}
+                </li>
+              ) : null
+            )}
+          </ol>
+        </details>
+      )}
       <div className="row">
         <span className="grow" />
         <button
           className="btn primary"
-          disabled={guide === (project.guide ?? '')}
+          disabled={guide === (project.guide ?? '') && JSON.stringify(cast) === JSON.stringify(project.cast ?? [])}
           onClick={async () => {
-            setProject(await window.api.setTranslation(project.id, { guide }))
+            const p = await window.api.setTranslation(project.id, { guide, cast })
+            setProject(p)
+            setCast(p.cast ?? [])
             toast('Style guide saved', { kind: 'success' })
           }}
         >

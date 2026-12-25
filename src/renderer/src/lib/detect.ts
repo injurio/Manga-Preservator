@@ -1,4 +1,4 @@
-import type { Block, BubbleShape, Rect } from '../../../shared/types'
+import type { Block, BubbleShape, LayoutBox, Rect } from '../../../shared/types'
 import { fillHoles, floodMask, type MaskResult } from './fill'
 import { findSfx } from './sfxdetect'
 
@@ -18,6 +18,8 @@ export interface DetectedRegion {
   score: number
   /** A sound effect found in the text mask (not by the box detector). */
   sfx?: boolean
+  /** Light lettering on a dark plate (a character's name), traced like a bubble. */
+  plate?: boolean
 }
 
 export interface DetectResult {
@@ -172,10 +174,13 @@ function findBubble(img: ImageData, t: Rect): { rect: Rect; shape: BubbleShape |
   for (const d of [4, 8, 14]) {
     probes.push([t.x + t.w / 2, t.y - d], [t.x + t.w / 2, t.y + t.h + d], [t.x - d, t.y + t.h / 2], [t.x + t.w + d, t.y + t.h / 2])
   }
+  const light: [number, number][] = []
   for (const [fx, fy] of probes) {
     const x = Math.round(fx)
     const y = Math.round(fy)
-    if (x < 0 || y < 0 || x >= W || y >= H || lum(x, y) < 200) continue
+    if (x >= 0 && y >= 0 && x < W && y < H && lum(x, y) >= 200) light.push([x, y])
+  }
+  for (const [x, y] of light) {
     const m = floodMask(img, x, y, 40)
     const bw = m.maxX - m.minX + 1
     const bh = m.maxY - m.minY + 1
@@ -184,6 +189,8 @@ function findBubble(img: ImageData, t: Rect): { rect: Rect; shape: BubbleShape |
     if (m.minX > t.x + 2 || m.minY > t.y + 2 || m.maxX < t.x + t.w - 2 || m.maxY < t.y + t.h - 2) continue
     fillHoles(m, W)
     const shape = shapeFromMask(m, W)
+    // A real bubble holds its text; a shape that misses it is a gap between speed lines or panels.
+    if (shape && inside(t, shapeBounds(shape)) < 0.6) continue
     // Ellipse-ish bubbles: use the central ~78% so text keeps clear of the outline.
     const ix = bw * 0.11
     const iy = bh * 0.11
@@ -196,6 +203,47 @@ function findBubble(img: ImageData, t: Rect): { rect: Rect; shape: BubbleShape |
     return { rect: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, shape }
   }
   return null
+}
+
+/**
+ * The dark plate behind light lettering (name plates), as a rectangle: rows and columns are added around the
+ * text while they stay about as dark as the space between the letters. Null when it isn't such a plate.
+ */
+export function findPlate(img: ImageData, t: Rect): Rect | null {
+  const { width: W, height: H, data } = img
+  const lum = (x: number, y: number): number => {
+    const i = (y * W + x) * 4
+    return (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114) / 1000
+  }
+  const x0 = Math.max(0, Math.round(t.x))
+  const y0 = Math.max(0, Math.round(t.y))
+  const x1 = Math.min(W, Math.round(t.x + t.w))
+  const y1 = Math.min(H, Math.round(t.y + t.h))
+  if (x1 - x0 < 12 || y1 - y0 < 8) return null
+  const all: number[] = []
+  for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 2) all.push(lum(x, y))
+  all.sort((a, b) => a - b)
+  // Mostly dark, with a clear share of light strokes.
+  const dark = all[Math.floor(all.length * 0.3)]
+  const bright = all[Math.floor(all.length * 0.93)]
+  if (dark > 105 || bright < 170 || all[all.length >> 1] > 135) return null
+  const limit = dark + 45
+  const fits = (vals: number[]): boolean => vals.filter((v) => v <= limit).length >= vals.length * 0.8
+  const col = (x: number): number[] => Array.from({ length: y1 - y0 }, (_, i) => lum(x, y0 + i))
+  let l = x0
+  let r = x1 - 1
+  const maxX = t.h * 1.6
+  while (l > 0 && x0 - l < maxX && fits(col(l - 1))) l--
+  while (r < W - 1 && r - x1 < maxX && fits(col(r + 1))) r++
+  const row = (y: number): number[] => Array.from({ length: Math.ceil((r - l + 1) / 2) }, (_, i) => lum(l + i * 2, y))
+  let top = y0
+  let bot = y1 - 1
+  const maxY = t.h * 0.6
+  while (top > 0 && y0 - top < maxY && fits(row(top - 1))) top--
+  while (bot < H - 1 && bot - y1 < maxY && fits(row(bot + 1))) bot++
+  // Ran on without finding an edge on both sides: a dark scene, not a plate.
+  if (x0 - l >= maxX && r - x1 >= maxX) return null
+  return { x: l, y: top, w: r - l + 1, h: bot - top + 1 }
 }
 
 /**
@@ -254,7 +302,96 @@ export function readingOrder<T extends { text: Rect }>(items: T[], dir: 'rtl' | 
 
 const round = (r: Rect): Rect => ({ x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) })
 
-export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr', opts: { sfx?: boolean } = {}): Promise<DetectResult> {
+/** Detected lettering with its bubble (or plate) traced and the box English will be set in. */
+export function regionFor(img: ImageData, text: Rect, score = 1): DetectedRegion {
+  const t = round(text)
+  let bubble = findBubble(img, t)
+  if (bubble?.shape) {
+    // Text sits in the middle of its bubble; far off centre means the trace ran out through a gap in the outline.
+    const s = shapeBounds(bubble.shape)
+    const off = Math.max(Math.abs(s.x + s.w / 2 - t.x - t.w / 2) / s.w, Math.abs(s.y + s.h / 2 - t.y - t.h / 2) / s.h)
+    if (off > 0.18 && s.w * s.h > t.w * t.h * 1.3) bubble = { rect: padRect(t, Math.round(Math.min(t.w, t.h) * 0.06), img.width, img.height), shape: null }
+  }
+  const plate = bubble ? null : findPlate(img, t)
+  // With an outline, the box covers the whole bubble interior; text is wrapped to the outline inside it.
+  const box = bubble?.shape ? shapeBounds(bubble.shape) : (bubble?.rect ?? plate ?? t)
+  return { text: t, box: round(box), inBubble: !!bubble, shape: bubble?.shape ?? null, vertical: t.h > t.w * 1.2, score, plate: !!plate }
+}
+
+const LAYOUT = 640
+/** The second detector over the page in overlapping, roughly square parts (tall strips would be squashed). */
+async function layoutBoxes(src: HTMLCanvasElement): Promise<{ r: Rect; score: number; label: LayoutBox['label'] }[]> {
+  const W = src.width
+  const H = src.height
+  const h = H > W * 1.6 ? Math.round(W * 1.15) : H
+  const n = h === H ? 1 : Math.ceil((H - h) / (h * 0.7)) + 1
+  const all: { r: Rect; score: number; label: LayoutBox['label']; cut: boolean }[] = []
+  const c = document.createElement('canvas')
+  c.width = c.height = LAYOUT
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.imageSmoothingQuality = 'high'
+  for (let i = 0; i < n; i++) {
+    const y0 = n === 1 ? 0 : Math.round(((H - h) * i) / (n - 1))
+    ctx.drawImage(src, 0, y0, W, h, 0, 0, LAYOUT, LAYOUT)
+    const px = ctx.getImageData(0, 0, LAYOUT, LAYOUT).data
+    const N = LAYOUT * LAYOUT
+    const t = new Float32Array(3 * N)
+    for (let k = 0; k < N; k++) for (let ch = 0; ch < 3; ch++) t[ch * N + k] = px[k * 4 + ch] / 255
+    for (const b of await window.api.layout(t)) {
+      const r = { x: Math.max(0, b.x0 * W), y: Math.max(0, y0 + b.y0 * h), w: (b.x1 - b.x0) * W, h: (b.y1 - b.y0) * h }
+      // Lettering running off a part's edge is cut in half there; the neighbouring part has it whole.
+      const cut = (y0 > 0 && b.y0 < 0.01) || (y0 + h < H && b.y1 > 0.99)
+      all.push({ r, score: b.score, label: b.label, cut })
+    }
+  }
+  const keep: typeof all = []
+  for (const a of all.sort((p, q) => Number(p.cut) - Number(q.cut) || q.score - p.score)) {
+    if (keep.every((k) => (k.label === 'bubble') !== (a.label === 'bubble') || overlapFraction(k.r, a.r) < 0.6)) keep.push(a)
+  }
+  return keep
+}
+
+const union = (a: Rect, b: Rect): Rect => {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
+}
+/** How much of `a` lies inside `b`. */
+const inside = (a: Rect, b: Rect): number =>
+  (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))) / Math.max(1, a.w * a.h)
+
+/** Both detectors together: pieces of one text are joined, and text only the second one saw is added. */
+function mergeDetections(found: { r: Rect; score: number }[], extra: { r: Rect; score: number; label: LayoutBox['label'] }[]): { r: Rect; score: number }[] {
+  // One box over two overlapping bubbles: the layout model tells their texts apart.
+  let out = found.flatMap((f) => {
+    const own = extra.filter((e) => e.label === 'text_bubble' && e.score >= 0.5 && inside(e.r, f.r) > 0.75)
+    const apart = own.every((a, i) => own.every((b, j) => i === j || overlapFraction(a.r, b.r) < 0.2))
+    return own.length > 1 && apart ? own.map((e) => ({ r: e.r, score: f.score })) : [f]
+  })
+  for (const e of extra) {
+    if (e.label === 'bubble' || e.score < (e.label === 'text_bubble' ? 0.5 : 0.3)) continue
+    const parts = out.filter((f) => inside(f.r, e.r) > 0.6)
+    if (parts.length) {
+      out = out.filter((f) => !parts.includes(f))
+      out.push({ r: parts.reduce((u, p) => union(u, p.r), e.r), score: Math.max(e.score, ...parts.map((p) => p.score)) })
+    } else if (!out.some((f) => overlapFraction(f.r, e.r) > 0.5)) out.push({ r: e.r, score: e.score })
+  }
+  return out
+}
+
+/** Joined bubbles trace as one shape. Each text then keeps to its own part instead of both filling the whole. */
+function splitShared(regions: DetectedRegion[]): DetectedRegion[] {
+  return regions.map((r) => {
+    if (!r.inBubble) return r
+    const size = (x: Rect): number => x.w * x.h
+    const shares = regions.some((o) => o !== r && !o.sfx && size(o.text) > size(r.text) * 0.25 && inside(o.text, r.box) > 0.6)
+    if (!shares) return r
+    const pad = Math.round(Math.min(r.text.w, r.text.h) * 0.08)
+    return { ...r, shape: null, box: { x: Math.max(0, r.text.x - pad), y: Math.max(0, r.text.y - pad), w: r.text.w + pad * 2, h: r.text.h + pad * 2 } }
+  })
+}
+
+export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr', opts: { sfx?: boolean; layout?: boolean } = {}): Promise<DetectResult> {
   const w = source.width
   const h = source.height
   const { data, ratio } = toTensor(source, w, h)
@@ -281,21 +418,11 @@ export async function detectText(source: HTMLCanvasElement, dir: 'rtl' | 'ltr', 
   mask.getContext('2d')!.drawImage(small, 0, 0, w, h)
 
   const img = source.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h)
-  const regions: DetectedRegion[] = parseBoxes(out.blk, ratio, w, h).map(({ r, score }) => {
-    const bubble = findBubble(img, r)
-    // With an outline, the box covers the whole bubble interior; text is wrapped to the outline inside it.
-    const box = bubble?.shape ? shapeBounds(bubble.shape) : bubble?.rect ?? r
-    return {
-      text: round(r),
-      box: round(box),
-      inBubble: !!bubble,
-      shape: bubble?.shape ?? null,
-      vertical: r.h > r.w * 1.2,
-      score
-    }
-  })
+  let boxes = parseBoxes(out.blk, ratio, w, h)
+  if (opts.layout) boxes = mergeDetections(boxes, await layoutBoxes(source))
+  const regions: DetectedRegion[] = splitShared(boxes.map(({ r, score }) => regionFor(img, r, score)))
   if (opts.sfx) {
-    for (const r of findSfx(mask, regions.map((x) => x.text))) {
+    for (const r of findSfx(mask, regions.map((x) => x.text)).slice(0, 12)) {
       const t = round(r)
       regions.push({ text: t, box: t, inBubble: false, shape: null, vertical: t.h > t.w * 1.2, score: 0.5, sfx: true })
     }

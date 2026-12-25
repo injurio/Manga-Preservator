@@ -1,9 +1,12 @@
-import type { Block, Candidate, GlossaryEntry, Provider, TranslateItem, TranslateResponse } from '../../../shared/types'
+import type { Block, Candidate, GlossaryEntry, Provider, TranslateItem, TranslateRequest, TranslateResponse } from '../../../shared/types'
 import { get, set, toast } from '../store'
 import { engine, preparePage } from './engine'
 import { runGuarded, startJob, stepJob } from './autotext'
 import { commitBlocks, openPage } from './session'
 import { maxLetters } from './sfxfit'
+import { pageParts } from './pageparts'
+import { sizePage } from './sizing'
+import { plainText } from './text'
 
 let busy = false
 
@@ -14,7 +17,8 @@ export const SOURCE_LABEL: Record<Candidate['source'], string> = {
   flash: 'Flash AI',
   'flash-literal': 'Flash AI · literal',
   deepl: 'DeepL',
-  offline: 'Offline (rough)'
+  offline: 'Offline (rough)',
+  sfx: 'Sound effect'
 }
 
 /** Providers that are both switched on in settings and actually usable. */
@@ -29,37 +33,12 @@ export async function activeProviders(): Promise<Provider[]> {
   return out
 }
 
-/** The original page, downscaled, with each box outlined and numbered as Claude will see it. */
-function pageImage(blocks: Block[]): string | undefined {
-  if (!engine.ready || !engine.base) return undefined
-  return pageImageOf(engine.base, engine.width, engine.height, blocks)
-}
-
-function pageImageOf(src: CanvasImageSource, width: number, height: number, blocks: Block[]): string {
-  const scale = Math.min(1, 1568 / Math.max(width, height))
-  const c = document.createElement('canvas')
-  c.width = Math.round(width * scale)
-  c.height = Math.round(height * scale)
-  const ctx = c.getContext('2d')!
-  ctx.drawImage(src, 0, 0, c.width, c.height)
-  ctx.lineWidth = 3
-  ctx.font = 'bold 22px sans-serif'
-  blocks.forEach((b, i) => {
-    const r = b.textRect ?? b
-    ctx.strokeStyle = '#e0245e'
-    ctx.strokeRect(r.x * scale, r.y * scale, r.w * scale, r.h * scale)
-    const label = String(i + 1)
-    const w = ctx.measureText(label).width + 10
-    ctx.fillStyle = '#e0245e'
-    ctx.fillRect(r.x * scale - 2, r.y * scale - 26, w, 26)
-    ctx.fillStyle = '#fff'
-    ctx.fillText(label, r.x * scale + 3, r.y * scale - 5)
-  })
-  return c.toDataURL('image/jpeg', 0.82).split(',')[1]
-}
+/** The page on screen with each box outlined and numbered, as the AI will see it. */
+const currentImages = (blocks: Block[]): string[] | undefined =>
+  engine.ready && engine.base ? pageParts(engine.base, engine.width, engine.height, blocks).map((p) => p.data) : undefined
 
 /** English of the page before, so names and tone carry over (confirmed lines and suggestions under review). */
-async function previousLines(pageId = get().pageId): Promise<{ source: string; translation: string }[]> {
+async function previousLines(pageId = get().pageId): Promise<TranslateRequest['previous']> {
   const { project } = get()
   if (!project || !pageId) return []
   const idx = project.pages.findIndex((p) => p.id === pageId)
@@ -69,8 +48,19 @@ async function previousLines(pageId = get().pageId): Promise<{ source: string; t
   return linesOf(blocks)
 }
 
-const linesOf = (blocks: Block[]): { source: string; translation: string }[] =>
-  blocks.filter((b) => b.source.trim() && b.translation.trim()).map((b) => ({ source: b.source, translation: b.translation }))
+const linesOf = (blocks: Block[]): TranslateRequest['previous'] =>
+  blocks
+    .filter((b) => b.kind !== 'sfx' && b.source.trim() && b.translation.trim())
+    .map((b) => ({ source: b.source, translation: b.translation, ...(b.speaker ? { speaker: b.speaker } : {}) }))
+
+/** Japanese of the page after, so the translator knows where a scene is going. */
+async function nextLines(pageId: string): Promise<string[]> {
+  const { project } = get()
+  const next = project?.pages[project.pages.findIndex((p) => p.id === pageId) + 1]
+  if (!project || !next) return []
+  const blocks = next.id === get().pageId ? get().blocks : (await window.api.readPageData(project.id, next.id)).blocks
+  return blocks.filter((b) => b.kind !== 'sfx' && b.source.trim()).map((b) => b.source)
+}
 
 function toItems(all: Block[], targets: Block[]): TranslateItem[] {
   return targets.map((b) => ({
@@ -84,13 +74,19 @@ function toItems(all: Block[], targets: Block[]): TranslateItem[] {
 }
 
 /** Put suggestions on the boxes; pre-fill empty English with the first non-literal one when enabled. */
-function applyCandidates(blocks: Block[], res: TranslateResponse): { blocks: Block[]; filled: number } {
+function applyCandidates(blocks: Block[], res: TranslateResponse, pageW: number): { blocks: Block[]; filled: number } {
   const prefill = get().settings.prefillFirst
   let filled = 0
   const next = blocks.map((b) => {
     const cands = res.candidates[b.id]
     if (!cands) return b
     const patch: Partial<Block> = { candidates: cands }
+    if (res.speakers[b.id]) patch.speaker = res.speakers[b.id]
+    const fixed = res.corrections[b.id]
+    if (fixed && b.status !== 'confirmed') {
+      patch.source = fixed
+      patch.candidates = cands.map((c, i) => (i === 0 ? { ...c, note: [c.note, `OCR had read: ${b.source}`].filter(Boolean).join(' · ') } : c))
+    }
     const first = cands.find((c) => !c.source.endsWith('-literal'))
     if (prefill && !b.translation.trim() && first && b.status !== 'confirmed') {
       patch.translation = first.text
@@ -99,7 +95,12 @@ function applyCandidates(blocks: Block[], res: TranslateResponse): { blocks: Blo
     }
     return { ...b, ...patch }
   })
-  return { blocks: next, filled }
+  return { blocks: sizePage(next, pageW), filled }
+}
+
+/** The story notes were updated along with the translation. */
+function keepStory(res: TranslateResponse): void {
+  if (res.project && get().project?.id === res.project.id) set({ project: res.project })
 }
 
 /** Ask every active translator for suggestions for the given boxes (default: unconfirmed boxes with Japanese). */
@@ -123,11 +124,14 @@ export async function suggest(ids?: string[]): Promise<void> {
       projectId: project.id,
       providers,
       items: toItems(blocks, targets),
+      pageId,
       previous: await previousLines(),
-      pageImage: (providers.includes('claude') || providers.includes('flash')) && settings.sendPageImage ? pageImage(blocks) : undefined
+      next: await nextLines(pageId),
+      pageImages: (providers.includes('claude') || providers.includes('flash')) && settings.sendPageImage ? currentImages(blocks) : undefined
     })
+    keepStory(res)
     if (get().pageId !== pageId) return
-    const { blocks: next, filled } = applyCandidates(get().blocks, res)
+    const { blocks: next, filled } = applyCandidates(get().blocks, res, engine.width)
     commitBlocks(next)
     for (const e of res.errors) toast(e, { kind: 'error', ms: 8000 })
     const got = Object.keys(res.candidates).length
@@ -144,7 +148,7 @@ export async function suggest(ids?: string[]): Promise<void> {
 const needsSuggestion = (b: Block): boolean => b.status !== 'confirmed' && !!b.source.trim() && !b.translation.trim() && !b.candidates?.length
 
 /** Errors that will fail every page the same way, so the batch stops instead of burning through pages. */
-const FATAL = /rejected|not enough credits|credit limit|quota|not available for this key|No .* key saved/i
+const FATAL = /rejected|not enough credits|credit limit|quota|not available for this key|no models available|No .* key saved/i
 
 /**
  * Suggestions for every page, in reading order. Boxes that already have English or suggestions are skipped,
@@ -215,14 +219,16 @@ export async function suggestAllWork(ask: boolean): Promise<boolean> {
         stepJob(i, `Page ${num}: getting suggestions for ${todo[i].boxes} box(es)…`)
         const isCurrent = (): boolean => pid === get().pageId
         let blocks: Block[]
-        let image: string | undefined
+        let images: string[] | undefined
+        let width = engine.width
         if (isCurrent()) {
           blocks = get().blocks
-          image = send ? pageImage(blocks) : undefined
+          images = send ? currentImages(blocks) : undefined
         } else {
           const prep = await preparePage(project.id, pid)
           blocks = prep.data.blocks
-          image = send ? pageImageOf(prep.image, prep.image.width, prep.image.height, blocks) : undefined
+          width = prep.image.width
+          images = send ? pageParts(prep.image, width, prep.image.height, blocks).map((p) => p.data) : undefined
           prep.image.close()
           prep.clean?.close()
         }
@@ -235,17 +241,20 @@ export async function suggestAllWork(ask: boolean): Promise<boolean> {
           projectId: project.id,
           providers,
           items: toItems(blocks, targets),
+          pageId: pid,
           previous: await previousLines(pid),
-          pageImage: image
+          next: await nextLines(pid),
+          pageImages: images
         })
+        keepStory(res)
         // Re-read right before writing: the user may have opened or edited this page meanwhile.
         if (isCurrent()) {
-          const out = applyCandidates(get().blocks, res)
+          const out = applyCandidates(get().blocks, res, width)
           commitBlocks(out.blocks)
           filledTotal += out.filled
         } else {
           const fresh = await window.api.readPageData(project.id, pid)
-          const out = applyCandidates(fresh.blocks, res)
+          const out = applyCandidates(fresh.blocks, res, width)
           await window.api.writePageData(project.id, pid, { ...fresh, blocks: out.blocks })
           filledTotal += out.filled
         }
@@ -310,7 +319,7 @@ export function toggleConfirm(id: string): void {
 /** Glossary terms that appear in the Japanese but whose English rendering is missing from the translation. */
 export function glossaryIssues(block: Block, glossary: GlossaryEntry[] | undefined): GlossaryEntry[] {
   if (!glossary?.length || !block.translation.trim()) return []
-  const t = block.translation.toLowerCase()
+  const t = plainText(block.translation).toLowerCase()
   return glossary.filter((g) => g.source && block.source.includes(g.source) && !t.includes(g.target.toLowerCase()))
 }
 

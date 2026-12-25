@@ -1,5 +1,6 @@
 import type { Rect, TextStyle } from '../../../shared/types'
 import { get } from '../store'
+import { findPlate } from './detect'
 import { engine } from './engine'
 import { rgbToHex } from './fill'
 import { defaultStyle } from './session'
@@ -52,6 +53,26 @@ function ringColor(img: ImageData, r: Rect): RGB {
     }
   }
   return [median(rs), median(gs), median(bs)]
+}
+
+/** The most common colour inside a rectangle, if one clearly dominates: the paper (or plate) behind the letters. */
+export function dominantColor(img: ImageData, r: Rect): RGB | null {
+  const cells = new Map<number, { n: number; sum: RGB }>()
+  const step = Math.max(1, Math.round(Math.sqrt((r.w * r.h) / 20000)))
+  let total = 0
+  for (let y = r.y; y < r.y + r.h; y += step) {
+    for (let x = r.x; x < r.x + r.w; x += step) {
+      const i = (y * img.width + x) * 4
+      const key = ((img.data[i] >> 5) << 6) | ((img.data[i + 1] >> 5) << 3) | (img.data[i + 2] >> 5)
+      const c = cells.get(key) ?? { n: 0, sum: [0, 0, 0] as RGB }
+      c.n++
+      for (let k = 0; k < 3; k++) c.sum[k] += img.data[i + k]
+      cells.set(key, c)
+      total++
+    }
+  }
+  const top = [...cells.values()].sort((a, b) => b.n - a.n)[0]
+  return top && top.n > total * 0.4 ? (top.sum.map((v) => v / top.n) as RGB) : null
 }
 
 export interface Lettering {
@@ -108,10 +129,10 @@ const snap = (c: RGB): string => {
 export function originalColors(img: ImageData, text: Rect): Partial<TextStyle> | null {
   const r = clampRect(text, img.width, img.height)
   if (r.w < 6 || r.h < 6) return null
-  // Background: a ring just outside the letters (they usually touch the inside edge of the box).
+  // Background: the paper between the letters, else a ring just outside them (which may already be artwork).
   const pad = Math.max(3, Math.round(Math.min(r.w, r.h) * 0.12))
   const outer = clampRect({ x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 }, img.width, img.height)
-  const bg = ringColor(img, outer)
+  const bg = dominantColor(img, r) ?? ringColor(img, outer)
   const { width: W, data } = img
   const px: RGB[] = []
   const step = Math.max(1, Math.round(Math.sqrt((r.w * r.h) / 40000)))
@@ -154,6 +175,8 @@ export function originalColors(img: ImageData, text: Rect): Partial<TextStyle> |
   let fill = info[0]
   let other = info[1]
   if (other && other.n > fill.n * 0.6 && other.far > fill.far) [fill, other] = [other, fill]
+  // Light lettering on something dark (a name plate): the light group is the text, however dark the plate's texture.
+  if (bgL < 110 && other && other.l > 160 && fill.l < 130) [fill, other] = [other, fill]
   const sat = (c: RGB): number => Math.max(...c) - Math.min(...c)
   // Ordinary black-on-white lettering: keep the project's default style.
   if (fill.l < 90 && sat(fill.c) < 40 && bgL > 150) return null
@@ -175,9 +198,24 @@ export function originalColors(img: ImageData, text: Rect): Partial<TextStyle> |
   return out
 }
 
+/** Light lettering on a dark name plate: the colour of its brightest strokes, without an outline. */
+function plateColors(img: ImageData, text: Rect): Partial<TextStyle> {
+  const r = clampRect(text, img.width, img.height)
+  const px: RGB[] = []
+  for (let y = r.y; y < r.y + r.h; y++) {
+    for (let x = r.x; x < r.x + r.w; x++) {
+      const i = (y * img.width + x) * 4
+      px.push([img.data[i], img.data[i + 1], img.data[i + 2]])
+    }
+  }
+  const top = px.sort((a, b) => lum(b) - lum(a)).slice(0, Math.max(1, Math.round(px.length * 0.06)))
+  return { color: snap([0, 1, 2].map((k) => median(top.map((c) => c[k]))) as RGB), strokeWidth: 0 }
+}
+
 /** Style for a new box: the project default, in the original lettering's colours (Settings: "Match the original text colour"). */
 export function styleForText(img: ImageData | null, text: Rect | undefined): TextStyle {
   const base = defaultStyle()
   if (!img || !text || get().settings.matchColors === false) return base
+  if (findPlate(img, text)) return { ...base, ...plateColors(img, text) }
   return { ...base, ...(originalColors(img, text) ?? {}) }
 }

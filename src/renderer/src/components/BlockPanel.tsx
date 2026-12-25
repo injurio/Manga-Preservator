@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { AlertTriangle, BookPlus, Pipette, CircleDot, Languages, ScanText, Sparkles, AlignCenter, AlignLeft, AlignRight, Bold, CheckCircle2, Circle, Eraser, Italic, Plus, Scissors, Trash2, Type } from 'lucide-react'
-import type { Block, BlockKind, TextPath, TextStyle } from '../../../shared/types'
+import type { Block, BlockKind, SfxFeel, TextPath, TextStyle } from '../../../shared/types'
 import { analyzeSfx, maxLetters } from '../lib/sfxfit'
 import { get, set, toast, useStore } from '../store'
 import { commitBlocks, commitClean, deleteBlock, setProject, updateBlock, updateBlockStyle } from '../lib/session'
@@ -8,7 +8,9 @@ import { engine } from '../lib/engine'
 import { shapeBounds, shapeContains, traceBubble } from '../lib/detect'
 import { PRESET_FONTS } from '../lib/text'
 import { addFonts } from '../lib/fonts'
-import { cleanText, ocrBlock } from '../lib/autotext'
+import { cleanText, ocrBlock, resizePageText, textMaskOf } from '../lib/autotext'
+import { letterSfx, subtitleSfx } from '../lib/sfxauto'
+import { sfxMaskOf } from '../lib/readpage'
 import { SOURCE_LABEL, glossaryIssues, suggest, toggleConfirm } from '../lib/translate'
 import { splitBlock } from '../lib/split'
 import { originalColors, pagePixels } from '../lib/lettering'
@@ -155,7 +157,10 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
 
       <label className="field">
         <span className="field-head">
-          Original (Japanese)
+          <span>
+            Original (Japanese)
+            {block.speaker && <span className="muted small"> · {block.speaker} speaking</span>}
+          </span>
           <button
             className="btn small"
             title="Read the Japanese in this box with OCR"
@@ -220,7 +225,7 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
           className="input"
           rows={3}
           value={block.translation}
-          placeholder="Your translation. Enter for a new line, Ctrl+Enter to confirm"
+          placeholder="Your translation. Enter for a new line, **word** for emphasis, Ctrl+Enter to confirm"
           onChange={(e) =>
             updateBlock(
               block.id,
@@ -276,11 +281,20 @@ function BlockEditor({ block, index }: { block: Block; index: number }) {
       <div className="row">
         <label className="opt">
           Size
-          <input className="num" type="number" min={6} max={400} value={st.fontSize} onChange={(e) => style({ fontSize: Math.max(6, +e.target.value || 6) }, 'size')} />
+          <input className="num" type="number" min={6} max={400} value={st.fontSize} onChange={(e) => style({ fontSize: Math.max(6, +e.target.value || 6), autoSize: false }, 'size')} />
         </label>
         <label className="opt" title="Shrink the text until it fits inside the box">
           <input type="checkbox" checked={st.autoFit} onChange={(e) => style({ autoFit: e.target.checked })} /> Auto-fit
         </label>
+        {block.kind !== 'sfx' && (
+          <button
+            className="btn small"
+            title="Work out every text size on this page again: as big as the original lettering, and even between boxes"
+            onClick={resizePageText}
+          >
+            Resize page
+          </button>
+        )}
         <label className="opt" title="Line spacing">
           Lines
           <input className="num" type="number" step={0.05} min={0.7} max={3} value={st.lineHeight} onChange={(e) => style({ lineHeight: +e.target.value || 1.15 }, 'lh')} />
@@ -423,7 +437,7 @@ function SfxTools({ block }: { block: Block }) {
 
   const sfxLook = (): void =>
     updateBlockStyle(block.id, {
-      fontFamily: 'Impact',
+      fontFamily: 'Bangers',
       bold: false,
       italic: false,
       uppercase: true,
@@ -455,44 +469,36 @@ function SfxTools({ block }: { block: Block }) {
   ]
 
   const subtitle = (): void => {
-    // Keep the original SFX art; turn this box into a small outlined caption just below it.
-    const h = 36
-    commitBlocks(
-      get().blocks.map((b) =>
-        b.id === block.id
-          ? {
-              ...b,
-              y: b.y + b.h + 4,
-              h,
-              w: Math.max(b.w, 140),
-              style: {
-                ...b.style,
-                fontFamily: 'Arial',
-                bold: true,
-                italic: false,
-                uppercase: true,
-                autoFit: true,
-                fontSize: 22,
-                color: '#000000',
-                strokeColor: '#ffffff',
-                strokeWidth: 3,
-                outline2Width: 0,
-                rotation: 0,
-                skew: 0,
-                letterSpacing: 0,
-                lineHeight: 1,
-                padding: 2
-              }
-            }
-          : b
-      )
-    )
-    toast("Subtitle style applied. Don't clean this SFX: the original art stays and the English sits underneath.", { ms: 6000 })
+    commitBlocks(get().blocks.map((b) => (b.id === block.id ? subtitleSfx(b) : b)))
+    toast('The original art stays and the English sits underneath. If it was erased already, press Ctrl+Z until it is back.', { ms: 6000 })
   }
+  /** Letter it like the original: its colours, slope and size, in the font for that kind of sound. */
+  const likeOriginal = (feel: SfxFeel): void => {
+    const img = pagePixels()
+    if (!img) return
+    const seg = textMaskOf(get().pageId ?? '')
+    commitBlocks(get().blocks.map((b) => (b.id === block.id ? { ...letterSfx(b, img, sfxMaskOf(img, b, seg), feel), keepArt: false } : b)))
+  }
+  const FEELS: { id: SfxFeel; label: string; font: string; title: string }[] = [
+    { id: 'impact', label: 'Impact', font: 'Bangers', title: 'Loud and sharp: BOOM, SLASH' },
+    { id: 'chunky', label: 'Chunky', font: 'Luckiest Guy', title: 'Big, round and comic: POP, CLICK' },
+    { id: 'rough', label: 'Rough', font: 'Permanent Marker', title: 'Scratchy or eerie: CREEP, RUSTLE' },
+    { id: 'soft', label: 'Soft', font: 'Comic Neue', title: 'Quiet and small: WHISPER, SPARKLE' }
+  ]
 
   return (
     <div className="sfx-tools">
-      <span className="muted small">Sound effect:</span>
+      <div className="row wrap" style={{ width: '100%' }}>
+        <span className="muted small">Letter like the original:</span>
+        <div className="segmented">
+          {FEELS.map((f) => (
+            <button key={f.id} className={st.fontFamily === f.font ? 'active' : ''} title={f.title} style={{ fontFamily: f.font }} onClick={() => likeOriginal(f.id)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <span className="muted small">Or:</span>
       <button className="btn small" onClick={sfxLook} title="Big, slanted, double-outlined lettering">
         SFX look
       </button>
@@ -524,8 +530,7 @@ function SfxTools({ block }: { block: Block }) {
         </label>
       )}
       <span className="muted small">
-        Fits about {maxLetters(block)} letters. Suggestions for this box are kept to that length. To erase the original SFX art, paint over it with the
-        AI redraw brush (R).
+        Fits about {maxLetters(block)} letters. Suggestions for this box are kept to that length. Clean text erases the original art.
       </span>
     </div>
   )

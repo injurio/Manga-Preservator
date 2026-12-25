@@ -37,6 +37,8 @@ export interface TextStyle {
   curve?: number
   /** Wrap text to the speech bubble's outline (default when the bubble is known) or to the plain rectangle. */
   fit?: 'bubble' | 'box'
+  /** fontSize was worked out from the original lettering; editing the size by hand turns this off. */
+  autoSize?: boolean
 }
 
 /**
@@ -70,6 +72,10 @@ export interface Block {
   bubble?: BubbleShape | null
   /** Machine / memory suggestions. Never printed; the user picks, edits and confirms. */
   candidates?: Candidate[]
+  /** Who is talking, as the AI translator worked it out. Never printed. */
+  speaker?: string
+  /** SFX: the original art stays on the page (subtitle under it), so cleaning never erases it. */
+  keepArt?: boolean
 }
 
 export interface PageMeta {
@@ -104,6 +110,16 @@ export interface Project {
   detectSfx?: boolean
   /** Detect (and read) text on every page automatically, including pages imported later. */
   autoDetect?: boolean
+  /** What happens on each page (by page id), written by the AI translator so later pages have context. */
+  story?: Record<string, string>
+  /** Characters met so far, kept by the AI translator and editable in the style guide. */
+  cast?: CastMember[]
+}
+
+export interface CastMember {
+  name: string
+  /** Who they are and how they talk. */
+  note: string
 }
 
 export type ProjectOptions = Partial<Pick<Project, 'bubblesOnly' | 'autoDetect' | 'detectSfx'>>
@@ -151,7 +167,7 @@ export const DEFAULT_STYLE: TextStyle = {
   padding: 4
 }
 
-export type ModelId = 'detector' | 'ocr' | 'translator' | 'inpaint' | 'restore'
+export type ModelId = 'detector' | 'layout' | 'ocr' | 'translator' | 'inpaint' | 'restore'
 
 export interface ModelStatus {
   id: ModelId
@@ -171,7 +187,18 @@ export interface DetectOutput {
   seg: Uint8Array
 }
 
-export type CandidateSource = 'claude' | 'claude-literal' | 'flash' | 'flash-literal' | 'deepl' | 'offline' | 'memory'
+export interface LayoutBox {
+  /** Speech bubble outline, text inside a bubble, or text outside bubbles. */
+  label: 'bubble' | 'text_bubble' | 'text_free'
+  score: number
+  /** 0..1, relative to the image that was given. */
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+export type CandidateSource = 'claude' | 'claude-literal' | 'flash' | 'flash-literal' | 'deepl' | 'offline' | 'memory' | 'sfx'
 
 export interface Candidate {
   source: CandidateSource
@@ -204,15 +231,51 @@ export interface TranslateRequest {
   projectId: string
   providers: Provider[]
   items: TranslateItem[]
-  /** Confirmed lines from the previous page, oldest first, for continuity. */
-  previous: { source: string; translation: string }[]
-  /** JPEG of the page with numbered boxes (base64, no prefix); sent to Claude / Flash AI vision models when enabled. */
-  pageImage?: string
+  /** The page being translated, so its summary can be kept for later pages. */
+  pageId: string
+  /** English of the page before, oldest first, for continuity. */
+  previous: { source: string; translation: string; speaker?: string }[]
+  /** Japanese of the page after, so set-ups and cut-off sentences are understood. */
+  next: string[]
+  /** JPEGs of the page with numbered boxes (base64, no prefix), top to bottom; tall pages come in parts. */
+  pageImages?: string[]
+}
+
+/** What the AI says about a page's lettering when it reads the page image. */
+export type ReadKind = 'speech' | 'caption' | 'sfx' | 'nameplate' | 'sign' | 'art'
+export type SfxFeel = 'impact' | 'chunky' | 'rough' | 'soft'
+
+export interface ReadPageRequest {
+  projectId: string
+  providers: Provider[]
+  /** Parts of the page, top to bottom, with the known boxes numbered on them. Sizes are the JPEG's pixels. */
+  parts: { data: string; width: number; height: number }[]
+  /** Known boxes; `part` is the index of the image a box is drawn on. */
+  boxes: { n: number; part: number; text: string }[]
+}
+
+export interface ReadPageItem {
+  /** Number of a known box, or 0 for lettering that had no box. */
+  n: number
+  kind: ReadKind
+  japanese: string
+  /** SFX only: what the sound or feeling is, and the English to letter. */
+  meaning: string
+  english: string
+  feel: SfxFeel
+  /** For n = 0: which image, and [left, top, right, bottom] in its pixels. */
+  part: number
+  box: number[]
 }
 
 export interface TranslateResponse {
   candidates: Record<string, Candidate[]>
+  /** Who speaks in each box, and the Japanese where the AI corrected a misread (by box id). */
+  speakers: Record<string, string>
+  corrections: Record<string, string>
   errors: string[]
+  /** Set when the story notes changed. */
+  project?: Project
 }
 
 /** A chat model offered by Flash AI (ai.flashright.xyz) for the saved key. */
@@ -225,7 +288,30 @@ export interface FlashModel {
   output: number
 }
 
+export type KeyService = 'anthropic' | 'flash' | 'deepl'
+/** ok; not tried yet; past its date; limit or credits used up; refused by the service; no model on offer. */
+export type KeyState = 'ok' | 'unknown' | 'expired' | 'maxed' | 'rejected' | 'nomodels'
+
+/** A saved API key as the UI sees it: never the key itself, only its last four characters. */
+export interface ApiKeyInfo {
+  id: string
+  service: KeyService
+  label: string
+  hint: string
+  active: boolean
+  state: KeyState
+  detail?: string
+  /** YYYY-MM-DD, typed in by the user (services don't tell). */
+  expires?: string
+  checkedAt?: number
+  /** Allowance used and its size, when the service reports it. */
+  used?: number
+  limit?: number
+}
+
 export interface TranslatorStatus {
+  /** Services whose key in use has a known problem. */
+  keyIssues: { service: KeyService; state: KeyState }[]
   claudeKey: boolean
   deeplKey: boolean
   claudeModel: string

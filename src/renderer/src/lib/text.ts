@@ -1,7 +1,11 @@
 import type { Block, TextStyle } from '../../../shared/types'
 import { drawPathText } from './textpath'
 
+/** Fonts that come with the app (open licences, see public/font-licenses). */
+export const BUNDLED_FONTS = ['Comic Neue', 'Bangers', 'Luckiest Guy', 'Permanent Marker']
+
 export const PRESET_FONTS = [
+  ...BUNDLED_FONTS,
   'Comic Sans MS',
   'Arial',
   'Arial Black',
@@ -22,6 +26,55 @@ export function fontString(style: TextStyle, size: number): string {
   return `${style.italic ? 'italic ' : ''}${style.bold ? 'bold ' : ''}${size}px ${fam}, "Comic Sans MS", sans-serif`
 }
 
+/** Around emphasised words (written **like this**): start and end. */
+const ON = '\u0002'
+const OFF = '\u0003'
+export const plainText = (s: string): string => s.replace(/\*\*|[\u0002\u0003]/g, '')
+
+/** Emphasis inside a line: bold, or bold italic when the text is bold already (the western comic convention). */
+const strongStyle = (style: TextStyle): TextStyle => (style.bold ? { ...style, italic: !style.italic } : { ...style, bold: true })
+
+/** The font in use and its emphasised twin, for measuring lines that mix both. */
+let fontPair = { base: '', strong: '' }
+function useFont(ctx: CanvasRenderingContext2D, style: TextStyle, size: number): void {
+  fontPair = { base: fontString(style, size), strong: fontString(strongStyle(style), size) }
+  ctx.font = fontPair.base
+  ctx.letterSpacing = `${style.letterSpacing ?? 0}px`
+}
+
+const segments = (line: string): { text: string; strong: boolean }[] =>
+  line
+    .split(/(\u0002[^\u0003]*\u0003)/)
+    .filter(Boolean)
+    .map((s) => ({ text: s.replace(/[\u0002\u0003]/g, ''), strong: s.startsWith(ON) }))
+
+function measure(ctx: CanvasRenderingContext2D, line: string): number {
+  if (!line.includes(ON)) return ctx.measureText(line).width
+  let w = 0
+  for (const s of segments(line)) {
+    ctx.font = s.strong ? fontPair.strong : fontPair.base
+    w += ctx.measureText(s.text).width
+  }
+  ctx.font = fontPair.base
+  return w
+}
+
+/** Draw one line at its alignment point, switching font for emphasised words. */
+function paintLine(ctx: CanvasRenderingContext2D, line: string, x: number, y: number, align: TextStyle['align'], how: 'fill' | 'stroke'): void {
+  const put = (t: string, at: number): void => (how === 'fill' ? ctx.fillText(t, at, y) : ctx.strokeText(t, at, y))
+  if (!line.includes(ON)) return put(line, x)
+  const w = measure(ctx, line)
+  let at = align === 'left' ? x : align === 'right' ? x - w : x - w / 2
+  ctx.textAlign = 'left'
+  for (const s of segments(line)) {
+    ctx.font = s.strong ? fontPair.strong : fontPair.base
+    put(s.text, at)
+    at += ctx.measureText(s.text).width
+  }
+  ctx.font = fontPair.base
+  ctx.textAlign = align
+}
+
 /** Marks a token that continues the previous word (no space): the part after a hyphen or dash. */
 const GLUE = '\u0001'
 
@@ -31,10 +84,13 @@ const GLUE = '\u0001'
  */
 function tokenize(text: string): string[] {
   const out: string[] = []
-  text.split('\n').forEach((p, i) => {
+  const marked = text.replace(/\*\*([^*]+)\*\*/g, (_, s: string) => s.replace(/[^\s]+/g, (w) => ON + w + OFF)).replace(/\*\*/g, '')
+  marked.split('\n').forEach((p, i) => {
     if (i) out.push('\n')
     for (const word of p.split(/\s+/).filter(Boolean)) {
-      word.split(/(?<=[\p{L}\p{N}][-–—…])(?=[\p{L}\p{N}])/u).forEach((part, j) => out.push(j ? GLUE + part : part))
+      const strong = /^\u0002[^\u0003]*\u0003$/.test(word)
+      const parts = (strong ? word.slice(1, -1) : word).split(/(?<=[\p{L}\p{N}][-–—…])(?=[\p{L}\p{N}])/u)
+      parts.forEach((part, j) => out.push((j ? GLUE : '') + (strong ? ON + part + OFF : part)))
     }
   })
   return out
@@ -96,37 +152,39 @@ function fillSlots(ctx: CanvasRenderingContext2D, toks: string[], widths: number
     const glued = tok.startsWith(GLUE)
     const t = glued ? tok.slice(1) : tok
     const cand = line ? line + (glued ? '' : ' ') + t : t
-    if (ctx.measureText(cand).width <= widths[slot]) {
+    if (measure(ctx, cand) <= widths[slot]) {
       line = cand
       continue
     }
     if (line && !next()) return null
-    if (ctx.measureText(t).width <= widths[slot]) {
+    if (measure(ctx, t) <= widths[slot]) {
       line = t
       continue
     }
     if (brk === 0) return null
+    const strong = tok.includes(ON)
+    const mark = (s: string): string => (strong ? ON + s + OFF : s)
     if (brk === 1) {
       // One clean hyphen, at a syllable-like point that fits this line; the rest must fit the next line whole.
-      const k = syllableBreaks(t)
-        .filter((i) => ctx.measureText(t.slice(0, i) + '-').width <= widths[slot])
-        .sort((a, b) => Math.abs(a - t.length / 2) - Math.abs(b - t.length / 2))[0]
+      const word = plainText(t)
+      const k = syllableBreaks(word)
+        .filter((i) => measure(ctx, mark(word.slice(0, i) + '-')) <= widths[slot])
+        .sort((a, b) => Math.abs(a - word.length / 2) - Math.abs(b - word.length / 2))[0]
       if (k === undefined) return null
-      line = t.slice(0, k) + '-'
-      if (!next() || ctx.measureText(t.slice(k)).width > widths[slot]) return null
-      line = t.slice(k)
+      line = mark(word.slice(0, k) + '-')
+      if (!next() || measure(ctx, mark(word.slice(k))) > widths[slot]) return null
+      line = mark(word.slice(k))
       continue
     }
-    let rest = t
-    while (ctx.measureText(rest).width > widths[slot]) {
+    let rest = plainText(t)
+    while (rest.length > 1 && measure(ctx, mark(rest)) > widths[slot]) {
       let k = rest.length - 1
-      while (k > 1 && ctx.measureText(rest.slice(0, k) + '-').width > widths[slot]) k--
-      if (k < 1) k = 1
-      line = rest.slice(0, k) + (k < rest.length ? '-' : '')
+      while (k > 1 && measure(ctx, mark(rest.slice(0, k) + '-')) > widths[slot]) k--
+      line = mark(rest.slice(0, k) + '-')
       rest = rest.slice(k)
       if (!next()) return null
     }
-    line = rest
+    line = mark(rest)
   }
   lines.push(line)
   return lines
@@ -152,7 +210,7 @@ function fillSlotsReverse(ctx: CanvasRenderingContext2D, toks: string[], widths:
     const glued = tok.startsWith(GLUE)
     const t = glued ? tok.slice(1) : tok
     const cand = line ? t + (firstGlued ? '' : ' ') + line : t
-    if (ctx.measureText(cand).width <= widths[slot]) {
+    if (measure(ctx, cand) <= widths[slot]) {
       line = cand
       firstGlued = glued
       continue
@@ -161,7 +219,7 @@ function fillSlotsReverse(ctx: CanvasRenderingContext2D, toks: string[], widths:
       lines.unshift(line)
       if (--slot < 0) return null
     }
-    if (ctx.measureText(t).width > widths[slot]) return null
+    if (measure(ctx, t) > widths[slot]) return null
     line = t
     firstGlued = glued
   }
@@ -174,7 +232,7 @@ function balance(ctx: CanvasRenderingContext2D, toks: string[], lines: string[],
   if (lines.length < 2) return lines
   const alt = fillSlotsReverse(ctx, toks, widths)
   if (!alt) return lines
-  const ragged = (ls: string[]): number => ls.reduce((s, l, i) => s + (1 - ctx.measureText(l).width / Math.max(1, widths[i])) ** 2, 0)
+  const ragged = (ls: string[]): number => ls.reduce((s, l, i) => s + (1 - measure(ctx, l) / Math.max(1, widths[i])) ** 2, 0)
   return ragged(alt) < ragged(lines) ? alt : lines
 }
 
@@ -182,6 +240,8 @@ export interface Layout {
   lines: string[]
   size: number
   lineH: number
+  /** Not even the smallest size fits: the text runs over its box. */
+  overflow?: boolean
   /** Per line, when wrapped to a bubble outline: the free span [l, r] and the line's centre y, relative to the box centre. */
   spans?: { l: number; r: number; y: number }[]
 }
@@ -202,10 +262,7 @@ export function layoutText(ctx: CanvasRenderingContext2D, text: string, style: T
   const innerW = Math.max(4, w - inset * 2)
   const innerH = Math.max(4, h - inset * 2)
   const toks = tokenize(text)
-  const setFont = (size: number): void => {
-    ctx.font = fontString(style, size)
-    ctx.letterSpacing = `${style.letterSpacing ?? 0}px`
-  }
+  const setFont = (size: number): void => useFont(ctx, style, size)
 
   const rectAt = (size: number, allowBreak: Break, unlimited: boolean): Layout | null => {
     setFont(size)
@@ -309,7 +366,12 @@ export function layoutText(ctx: CanvasRenderingContext2D, text: string, style: T
   const whole = search(0)
   const hyph = !whole || whole.size < style.fontSize ? search(1) : null
   const best = hyph && (!whole || hyph.size >= whole.size * 1.25) ? hyph : whole
-  return finish(best ?? search(2) ?? at(6, 2, true) ?? rectAt(6, 2, true)!)
+  // Room before size: give up the padding first when that makes the text bigger.
+  if (style.padding > 1 && (!best || best.size < style.fontSize)) {
+    const tight = layoutText(ctx, text, { ...style, padding: 1 }, w, h, area)
+    if (!tight.overflow && (!best || tight.size >= best.size * 1.04)) return tight
+  }
+  return finish(best ?? search(2) ?? { ...(at(6, 2, true) ?? rectAt(6, 2, true)!), overflow: true })
 }
 
 export function displayText(block: Block): string {
@@ -354,8 +416,7 @@ function cachedLayout(ctx: CanvasRenderingContext2D, text: string, block: Block)
   const key = JSON.stringify([text, block.style, block.w, block.h, area ? [block.x, block.y, s!.y, s!.step, s!.spans.length, s!.spans[s!.spans.length >> 1]] : 0])
   const hit = layoutCache.get(key)
   if (hit) {
-    ctx.font = fontString(block.style, hit.size)
-    ctx.letterSpacing = `${block.style.letterSpacing ?? 0}px`
+    useFont(ctx, block.style, hit.size)
     return hit
   }
   const l = layoutText(ctx, text, block.style, block.w, block.h, area)
@@ -363,6 +424,16 @@ function cachedLayout(ctx: CanvasRenderingContext2D, text: string, block: Block)
   layoutCache.set(key, l)
   return l
 }
+
+let probe: CanvasRenderingContext2D | null = null
+/** How a box's English comes out: its font size, and whether it fits at all. */
+export function blockLayout(block: Block): Layout {
+  probe ??= document.createElement('canvas').getContext('2d')!
+  return cachedLayout(probe, displayText(block), block)
+}
+export const fittedSize = (block: Block): number => blockLayout(block).size
+/** Fonts just loaded: anything measured with a stand-in is wrong now. */
+export const forgetLayouts = (): void => layoutCache.clear()
 
 export function drawBlock(ctx: CanvasRenderingContext2D, block: Block): void {
   const text = displayText(block)
@@ -376,7 +447,7 @@ export function drawBlock(ctx: CanvasRenderingContext2D, block: Block): void {
   // Slant (SFX): shear around the box centre.
   if (style.skew) ctx.transform(1, 0, Math.tan((-style.skew * Math.PI) / 180), 1, 0, 0)
   if (style.path && style.path !== 'straight') {
-    drawPathText(ctx, text.replace(/\s*\n\s*/g, ' '), style, block.w, block.h)
+    drawPathText(ctx, plainText(text).replace(/\s*\n\s*/g, ' '), style, block.w, block.h)
     ctx.restore()
     return
   }
@@ -397,15 +468,15 @@ export function drawBlock(ctx: CanvasRenderingContext2D, block: Block): void {
     if (outer > 0) {
       ctx.strokeStyle = style.outline2Color ?? '#000000'
       ctx.lineWidth = (style.strokeWidth + outer) * 2
-      ctx.strokeText(line, x, y)
+      paintLine(ctx, line, x, y, style.align, 'stroke')
     }
     if (style.strokeWidth > 0) {
       ctx.strokeStyle = style.strokeColor
       ctx.lineWidth = style.strokeWidth * 2
-      ctx.strokeText(line, x, y)
+      paintLine(ctx, line, x, y, style.align, 'stroke')
     }
     ctx.fillStyle = style.color
-    ctx.fillText(line, x, y)
+    paintLine(ctx, line, x, y, style.align, 'fill')
   })
   ctx.restore()
 }

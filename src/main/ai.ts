@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs'
 import * as ort from 'onnxruntime-node'
-import type { Accelerator, DetectOutput, ModelId } from '../shared/types'
+import type { Accelerator, DetectOutput, LayoutBox, ModelId } from '../shared/types'
 import { isInstalled, modelPath } from './models'
 
 let accelerator: Accelerator = 'cpu'
@@ -50,6 +50,31 @@ export async function detect(image: Float32Array): Promise<DetectOutput> {
   for (let i = 0; i < segF.length; i++) seg[i] = Math.max(0, Math.min(255, Math.round(segF[i] * 255)))
   for (const t of Object.values(out)) t.dispose?.()
   return { blk: new Float32Array(blk), seg }
+}
+
+// ---------- layout: bubbles and free text (RT-DETR) ----------
+const LAYOUT_LABELS: LayoutBox['label'][] = ['bubble', 'text_bubble', 'text_free']
+
+/** `image` is a 3x640x640 RGB float tensor (0..1), stretched to fit. */
+export async function layout(image: Float32Array): Promise<LayoutBox[]> {
+  await requireModel('layout')
+  if (image.length !== 3 * 640 * 640) throw new Error('Bad layout input')
+  const s = await session('comic-layout.onnx')
+  const out = await s.run({
+    images: new ort.Tensor('float32', image, [1, 3, 640, 640]),
+    orig_target_sizes: new ort.Tensor('int64', BigInt64Array.from([640n, 640n]), [1, 2])
+  })
+  const labels = out['labels'].data as BigInt64Array
+  const boxes = out['boxes'].data as Float32Array
+  const scores = out['scores'].data as Float32Array
+  const res: LayoutBox[] = []
+  for (let i = 0; i < scores.length; i++) {
+    const label = LAYOUT_LABELS[Number(labels[i])]
+    if (scores[i] < 0.25 || !label) continue
+    res.push({ label, score: scores[i], x0: boxes[i * 4] / 640, y0: boxes[i * 4 + 1] / 640, x1: boxes[i * 4 + 2] / 640, y1: boxes[i * 4 + 3] / 640 })
+  }
+  for (const t of Object.values(out)) t.dispose?.()
+  return res
 }
 
 // ---------- inpainting (lama-manga) ----------

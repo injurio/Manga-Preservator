@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } fro
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import JSZip from 'jszip'
-import type { Accelerator, FontInfo, ModelId, PageData, Project, ProjectOptions, TranslateRequest } from '../shared/types'
+import type { KeyService, Accelerator, FontInfo, ModelId, PageData, Project, ProjectOptions, ReadPageRequest, TranslateRequest } from '../shared/types'
 import {
   assertId,
   FONT_EXTS,
@@ -21,10 +21,12 @@ import { cancelDownload, downloadModel, importModelFiles, modelStatus, modelsDir
 import * as ai from './ai'
 import * as pageOps from './pages'
 import { setSecret } from './secrets'
+import { addKey, chooseKey, editKey, listKeys, removeKey } from './keys'
 import { addToMemory } from './tm'
 import { cleanAfterUpgrade } from './upgrade'
 import { attachUpdater, checkForUpdate, installUpdate, openReleasePage, updateState } from './updater'
-import { findTerms, listFlashModels, setClaudeModel, setFlashModel, testProvider, translatePage, translatorStatus } from './translate'
+import { readPage } from './reader'
+import { checkKeys, findTerms, listFlashModels, setAutoSwitch, setClaudeModel, setFlashModel, translatePage, translatorStatus } from './translate'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mp', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -209,31 +211,37 @@ function registerIpc(): void {
   })
   h('ai:setAccelerator', (a: Accelerator) => ai.setAccelerator(a === 'gpu' ? 'gpu' : 'cpu'))
   h('ai:detect', (image: Float32Array) => ai.detect(image))
+  h('ai:layout', (image: Float32Array) => ai.layout(image))
   h('ai:ocr', (pixels: Float32Array) => ai.ocr(pixels))
   h('ai:inpaint', (image: Float32Array, mask: Float32Array) => ai.inpaint(image, mask))
   h('ai:warmInpaint', () => ai.warmInpaint())
 
-  h('projects:setTranslation', (id: string, patch: Pick<Project, 'glossary' | 'guide' | 'honorifics'>) =>
+  h('projects:setTranslation', (id: string, patch: Pick<Project, 'glossary' | 'guide' | 'honorifics' | 'cast'>) =>
     projects.updateProjectSettings(id, {
       glossary: patch?.glossary,
       guide: patch?.guide,
-      honorifics: patch?.honorifics
+      honorifics: patch?.honorifics,
+      cast: patch?.cast
     })
   )
   h('projects:setOptions', (id: string, o: ProjectOptions) =>
     projects.updateProjectSettings(id, { bubblesOnly: o?.bubblesOnly, autoDetect: o?.autoDetect, detectSfx: o?.detectSfx })
   )
   h('translate:status', () => translatorStatus())
-  h('translate:setKey', async (name: 'anthropic' | 'deepl' | 'flash', key: string | null) => {
-    if (name !== 'anthropic' && name !== 'deepl' && name !== 'flash') throw new Error('Unknown provider')
-    await setSecret(name, typeof key === 'string' && key.trim() ? key : null)
-    return translatorStatus()
-  })
+  h('keys:list', () => listKeys())
+  h('keys:add', (service: KeyService, key: string, label?: string, expires?: string) =>
+    addKey(service, String(key ?? ''), typeof label === 'string' ? label : '', typeof expires === 'string' ? expires : undefined)
+  )
+  h('keys:edit', (id: string, patch: { label?: string; expires?: string | null }) => editKey(String(id), { label: patch?.label, expires: patch?.expires }))
+  h('keys:choose', (id: string) => chooseKey(String(id)))
+  h('keys:remove', (id: string) => removeKey(String(id)))
+  h('keys:check', (id?: string) => checkKeys(typeof id === 'string' ? id : undefined))
+  h('keys:autoSwitch', (on: boolean) => setAutoSwitch(on === true))
   h('translate:setModel', (m: string) => setClaudeModel(String(m)))
   h('translate:setFlashModel', (m: string) => setFlashModel(String(m)))
   h('translate:flashModels', () => listFlashModels())
-  h('translate:test', (p: 'claude' | 'deepl' | 'flash') => testProvider(p === 'deepl' || p === 'flash' ? p : 'claude'))
   h('translate:page', (req: TranslateRequest) => translatePage(req))
+  h('translate:readPage', (req: ReadPageRequest) => readPage(req))
   h('translate:findTerms', (req: Parameters<typeof findTerms>[0]) => findTerms(req))
   h('tm:add', (projectId: string, pairs: { source: string; translation: string }[]) =>
     addToMemory(assertId(projectId), Array.isArray(pairs) ? pairs : [])

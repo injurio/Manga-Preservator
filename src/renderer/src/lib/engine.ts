@@ -287,7 +287,18 @@ class Engine {
       }
       m = n
     }
+    // The paper right around the letters, which is what a flat fill has to match.
+    let near = m
+    for (let it = 0; it < 4; it++) {
+      const n = near.slice()
+      for (let i = 0; i < w * h; i++) {
+        const x = i % w
+        if (!near[i] && ((x > 0 && near[i - 1]) || (x < w - 1 && near[i + 1]) || (i >= w && near[i - w]) || (i < w * (h - 1) && near[i + w]))) n[i] = 1
+      }
+      near = n
+    }
     const px = this.composite().getContext('2d')!.getImageData(x0, y0, w, h).data
+    const close: number[] = []
     const lums: number[] = []
     const rs: number[] = []
     const gs: number[] = []
@@ -299,15 +310,23 @@ class Engine {
       gs.push(px[o + 1])
       bs.push(px[o + 2])
       lums.push((px[o] * 299 + px[o + 1] * 587 + px[o + 2] * 114) / 1000)
+      if (near[i]) close.push(lums[lums.length - 1])
     }
     if (lums.length < 10) return { ok: false, reason: 'Not enough background around the text.' }
     const median = (a: number[]): number => a.sort((p, q) => p - q)[a.length >> 1]
     const ml = median([...lums])
     const uniform = lums.filter((l) => Math.abs(l - ml) <= 32).length / lums.length
-    if (uniform < 0.8 && !opts.force) {
+    // Letters on clean paper next to artwork (a caption panel, a narrow bubble) are fine too.
+    const cm = close.length ? median([...close]) : ml
+    const onPaper = Math.abs(cm - ml) <= 16 && close.filter((l) => Math.abs(l - cm) <= 24).length > close.length * 0.93
+    if (uniform < 0.8 && !onPaper && !opts.force) {
       return { ok: false, reason: 'Text is over artwork, so a flat fill would show. Use Clone for now (AI redraw comes in Phase 4).' }
     }
     const color = [median(rs), median(gs), median(bs)]
+    // Scans leave a faint tint of the ink around letters: take that along, but nothing as strong as a drawn line.
+    for (let i = 0; i < w * h; i++) {
+      if (near[i] && !m[i] && [0, 1, 2].every((k) => Math.abs(px[i * 4 + k] - color[k]) < 45)) m[i] = 1
+    }
     const tmp = document.createElement('canvas')
     tmp.width = w
     tmp.height = h
@@ -325,6 +344,51 @@ class Engine {
     this.ctx(this.clean).drawImage(tmp, x0, y0)
     this.touch(x0, y0, x1, y1)
     return { ok: true, patch: this.endEdit() }
+  }
+
+  /**
+   * Erase thin lettering by growing the surrounding colours into it, ring by ring. Keeps a small framed plate
+   * intact, where the redraw model would repaint the frame too. `on` marks the letters inside `r`, row by row.
+   */
+  growOver(r: { x: number; y: number; w: number; h: number }, on: Uint8Array): CleanPatch | null {
+    const { x, y, w, h } = r
+    const img = this.composite().getContext('2d')!.getImageData(x, y, w, h)
+    const px = img.data
+    const todo = on.slice()
+    const c = document.createElement('canvas')
+    c.width = w
+    c.height = h
+    const out = c.getContext('2d')!.createImageData(w, h)
+    for (let left = true; left; ) {
+      const ring: number[] = []
+      for (let i = 0; i < w * h; i++) {
+        if (!todo[i]) continue
+        const cx = i % w
+        const cy = (i / w) | 0
+        const sum = [0, 0, 0]
+        let n = 0
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx
+            const ny = cy + dy
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h || todo[ny * w + nx]) continue
+            for (let k = 0; k < 3; k++) sum[k] += px[(ny * w + nx) * 4 + k]
+            n++
+          }
+        }
+        if (!n) continue
+        for (let k = 0; k < 3; k++) out.data[i * 4 + k] = sum[k] / n
+        out.data[i * 4 + 3] = 255
+        ring.push(i)
+      }
+      for (const i of ring) {
+        for (let k = 0; k < 3; k++) px[i * 4 + k] = out.data[i * 4 + k]
+        todo[i] = 0
+      }
+      left = ring.length > 0
+    }
+    c.getContext('2d')!.putImageData(out, 0, 0)
+    return this.drawPatches([{ canvas: c, x, y }])
   }
 
   // ---------- redraw mask ----------

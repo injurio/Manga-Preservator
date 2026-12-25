@@ -22,6 +22,7 @@ interface ModelDef {
 // URLs are pinned to exact repository commits and every file is checked against its SHA-256.
 const HF = 'https://huggingface.co'
 const DET = `${HF}/mayocream/comic-text-detector-onnx/resolve/a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a`
+const LAYOUT = `${HF}/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f91fabc6b5b65c96d32d1183f8843546`
 const OCR = `${HF}/onnx-community/manga-ocr-base-ONNX/resolve/f9023406bb2f6b17df67bc4a327c56ecd20611f0`
 const LAMA = `${HF}/mayocream/lama-manga-onnx/resolve/b55497aadbfcb9740e1ed16f008268d71b4f3f79`
 const W2X = `${HF}/deepghs/waifu2x_onnx/resolve/333b95cc88a6a9f39abb6426ab580f0d673f1185/20250502/onnx_models/swin_unet/art_scan`
@@ -40,6 +41,21 @@ export const MODELS: ModelDef[] = [
         url: `${DET}/comic-text-detector.onnx`,
         size: 94669756,
         sha256: '1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f'
+      }
+    ]
+  },
+  {
+    id: 'layout',
+    label: 'Bubble and text finder',
+    description:
+      'comic-text-and-bubble-detector (int8): a second look that catches text outside bubbles, name plates and bubbles the first detector misses or cuts in half. Optional, recommended.',
+    license: 'comic-text-and-bubble-detector by ogkalu, Apache-2.0',
+    files: [
+      {
+        name: 'comic-layout.onnx',
+        url: `${LAYOUT}/detector_int8.onnx`,
+        size: 43838857,
+        sha256: 'b5022ad46416b6fe4f88b0cc082cfd2ff5b1cfc624088c2f19879485493f5913'
       }
     ]
   },

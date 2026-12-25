@@ -66,19 +66,26 @@ export async function estimateApply(o: { detect: boolean; translate: boolean; cl
   else out.cleanPages = 0
 
   let seconds = out.detectPages * (3 + (o.ocr ? avg * 0.4 : 0)) + out.cleanPages * 5
-  if (out.translatePages) {
-    const providers = await activeProviders()
-    seconds += out.translatePages * (providers.includes('claude') ? 14 : 8)
-    const tokensIn = out.translatePages * 1300 + out.translateBoxes * 60
-    const tokensOut = out.translatePages * 350 + out.translateBoxes * 90
+  const providers = await activeProviders()
+  // The AI's look at each newly detected page (sound effects, missed text).
+  const vision = providers.includes('claude') || providers.includes('flash')
+  const readPages = o.ocr && vision && settings.aiRead !== false && settings.sendPageImage && project.detectSfx && !project.bubblesOnly ? out.detectPages : 0
+  if (out.translatePages || readPages) {
+    seconds += out.translatePages * (providers.includes('claude') ? 14 : 8) + readPages * 20
+    const readIn = readPages * 4200
+    const readOut = readPages * (600 + avg * 90)
+    const trIn = out.translatePages * 3400 + out.translateBoxes * 70
+    const trOut = out.translatePages * 500 + out.translateBoxes * 120
+    // Reading asks one translator only: Claude when it is set up.
+    const flashReads = !providers.includes('claude')
     if (providers.includes('flash')) {
       const m = await flashPrice(settings.flashModel)
       if (m) {
-        const credits = (tokensIn * m.input + tokensOut * m.output) / 1e6
+        const credits = ((trIn + (flashReads ? readIn : 0)) * m.input + (trOut + (flashReads ? readOut : 0)) * m.output) / 1e6
         out.cost.push(`≈ ${credits < 10 ? credits.toFixed(1) : Math.round(credits).toLocaleString('en-US')} Flash AI credits`)
-      } else out.cost.push(`${out.translatePages} Flash AI requests`)
+      } else out.cost.push(`${out.translatePages + (flashReads ? readPages : 0)} Flash AI requests`)
     }
-    if (providers.includes('claude')) out.cost.push(`${out.translatePages} Claude requests (≈ ${Math.round((tokensIn + tokensOut) / 1000).toLocaleString('en-US')}k tokens)`)
+    if (providers.includes('claude')) out.cost.push(`${out.translatePages + readPages} Claude requests (≈ ${Math.round((trIn + trOut + readIn + readOut) / 1000).toLocaleString('en-US')}k tokens)`)
     if (providers.includes('deepl')) out.cost.push(`≈ ${chars.toLocaleString('en-US')} DeepL characters`)
   }
   out.minutes = Math.ceil(seconds / 60)

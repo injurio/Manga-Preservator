@@ -52,12 +52,17 @@ needs a GitHub token (Settings → Updates, read-only access to Contents) to see
    the original lettering's colours (white on dark name plates, coloured text), which you can turn off in
    Settings or redo per box with *Original* next to the colour pickers.
    The ⌄ menu next to *All pages* has per-project options: **Speech bubbles only** (skip captions and text on
-   artwork) **Detect every page automatically** (runs in the background, including pages imported later) and **Find sound effects**
-   (experimental: adds SFX boxes for big lettering on the artwork; check them, titles and logos can be picked up too).
+   artwork) **Detect every page automatically** (runs in the background, including pages imported later) and **Find sound effects**.
+   With Claude or a Flash AI model that sees images, one request per page reads the sound effects, adds lettering that was
+   missed, corrects OCR mistakes and leaves out signs, logos and drawings (Settings → Text detection; uses credits).
+   Without one, effects are read offline and matched to a built-in dictionary, which is less reliable.
+   Each effect gets its English in a comic font that suits it, in the original's place, size, slope and colours. Settings can
+   keep the original art and add a small subtitle instead. Text sizes follow the original lettering and stay even across
+   a page; *Resize page* works them out again.
    Its **Apply to all pages** button runs the whole pipeline in one go: detect pages without boxes, read the Japanese,
    get translation suggestions and erase the lettering, each as ticked. Finished work is skipped, so you can stop and apply
    again later; confirming the English stays with you. The menu shows what is left to do before you start, with an estimate of the
-   translator credits and the time. SFX boxes are never erased automatically.
+   translator credits and the time. A sound effect is erased only when there is English to replace it.
 4. **Clean**: the Bubble cleaner (W) wipes a bubble's lettering in one click. Fill (G), Brush (B),
    Restore (E) and Clone (S, Alt+click for the source) handle the rest. The **AI redraw** brush (R)
    repaints whatever you paint over (sound effects, text on artwork, watermarks) from its surroundings;
@@ -67,7 +72,9 @@ needs a GitHub token (Settings → Updates, read-only access to Contents) to see
    confirm. Nothing counts until you confirm it. *Next* (N) jumps to the next unconfirmed box across pages. **Review** (Shift+N) goes through every
    unconfirmed box in the project one at a time, with the original and the result side by side: Enter confirms and moves on,
    Tab switches suggestion, Alt+1–9 picks one, Ctrl+→ skips (skipped boxes come back at the end).
-   Translator notes are kept but never printed.
+   Translator notes are kept but never printed. Translators get the pages before and after, a running summary of the story and
+   the characters met so far (Style guide tab, editable), and say who speaks in each box. Words in `**double asterisks**`
+   are printed bold, or bold italic when the text is already bold.
 6. **Letter**: text in speech bubbles follows the bubble's outline (short lines at the top and bottom, wide in
    the middle; *Shape: Bubble / Box* per box). Auto-fit keeps words whole, breaks after hyphens, and only hyphenates a long
    word at a syllable-like point when that makes the text clearly bigger. Also: auto-fit, fonts (add your own .ttf/.otf), outline + outer outline, rotation, slant, letter
@@ -76,7 +83,8 @@ needs a GitHub token (Settings → Updates, read-only access to Contents) to see
    direction and curve and arranges the English the same way (Line, Arc, Wave, Stack, Stairs); suggestions for
    SFX boxes are kept to the number of letters that fit.
 7. **Export** PNG / JPG / WEBP, optionally as a CBZ, a proofreading script, or joined into long vertical
-   strips for webtoon / manhwa.
+   strips for webtoon / manhwa. A **quality check** lists what is worth a look first: missing or
+   unconfirmed English, text that is too small or doesn't fit, and more. Click a line to open its box.
 
 Autosave is always on, and undo/redo covers both text and cleaning. Press `?` for all shortcuts.
 
@@ -99,6 +107,7 @@ locally with ONNX Runtime. Pages never leave your PC. Stored in the app data fol
 | Model | Size | Purpose |
 |---|---|---|
 | comic-text-detector | 95 MB | finds text areas and masks text pixels |
+| comic-text-and-bubble-detector (int8) | 44 MB | optional: finds more text, tells joined bubbles apart (by ogkalu, Apache-2.0) |
 | manga-ocr (int8) | 117 MB | reads Japanese, vertical or horizontal |
 | lama-manga | 207 MB | AI redraw: rebuilds artwork and screentone under text and SFX |
 | opus-mt-ja-en (int8) | 114 MB | optional offline translator |
@@ -109,14 +118,22 @@ CPU by default; *GPU if available* uses DirectML on Windows (any AMD/Intel/NVIDI
 ## Translators
 
 Set up with the **AI** button in the top bar or on the home screen: paste any key and the app recognises whether it
-is for Claude, Flash AI or DeepL, saves it encrypted and tests it. Any Claude model ID can be used. On offline PCs, AI
+is for Claude, Flash AI or DeepL, saves it encrypted and tests it.
+
+You can save **several keys per service**, name them, and click the one to use. Each shows its state: *Working*,
+*Limit reached*, *Expired*, *Rejected* or *No models*. Keys are checked when you open the tab (free calls) and marked when a
+real request is refused. Services don't tell when a key expires, so enter the date yourself to be warned a week before.
+Optionally the app goes on with your next working key when one runs out. A key's own credit limit only shows once a request
+hits it; the mark goes away when the key works again.
+
+Any Claude model ID can be used. On offline PCs, AI
 model files can be imported from disk (AI models → *Import model files*). All translators are optional;
 suggestions are hints only.
 
 | Translator | Needs | Notes |
 |---|---|---|
 | Translation memory | nothing | every confirmed line, reused when the same Japanese returns |
-| Claude | your Anthropic API key | sees the whole page (optionally the image with numbered boxes), the glossary, your style guide and the previous page; returns a natural and a literal version plus notes on puns and references |
+| Claude | your Anthropic API key | sees the whole page (optionally the image with numbered boxes), the glossary, your style guide and the pages around it; returns a natural and a literal version plus notes on puns and references |
 | Flash AI | a Flash AI key (fr_…) from ai.flashright.xyz | OpenAI-compatible chat models (GPT etc.) paid with Flash AI credits; same prompt, glossary and natural + literal output as Claude; vision models also see the page image. Pick the model in the Translators tab (the list comes from your key) |
 | DeepL | your DeepL API key (free plan available) | sentence-level MT with page context |
 | Offline (opus-mt-ja-en) | ~114 MB download | free and private, rough quality |
@@ -138,7 +155,13 @@ Dark, warm **Night** (low blue light), Sepia and Light themes; on-screen page di
 - [x] **Phase 3:** translation suggestions (Claude, DeepL, offline model, memory), review workflow, glossary, style guide, script export
 - [x] **Phase 4:** AI redraw (lama-manga inpainting) for text and SFX over artwork, SFX lettering styles and subtitles
 - [x] **Update 4:** glossary name finder, review screen, box split, SFX detection (experimental), Apply estimate, automatic updates
+- [x] **Update 6:** AI page reading, sound effects lettered like the original, even text sizes, story context, quality check, several API keys per service
 - [x] **Phase 5:** scan restoration (deskew, levels, de-yellowing, waifu2x denoise / 2× upscale), webtoon split + strip export, PDF import, thumbnails of edited pages, Windows installer
+
+## Bundled fonts
+
+Bangers and Comic Neue (SIL Open Font License), Luckiest Guy and Permanent Marker (Apache License 2.0). The licence texts are in
+`src/renderer/public/font-licenses/`.
 
 ## Project layout
 

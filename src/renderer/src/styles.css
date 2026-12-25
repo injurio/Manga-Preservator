@@ -1,3 +1,40 @@
+@font-face {
+  font-family: 'Bangers';
+  src: url('./assets/fonts/Bangers-Regular.ttf');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Luckiest Guy';
+  src: url('./assets/fonts/LuckiestGuy-Regular.ttf');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Permanent Marker';
+  src: url('./assets/fonts/PermanentMarker-Regular.ttf');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Comic Neue';
+  src: url('./assets/fonts/ComicNeue-Regular.ttf');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Comic Neue';
+  src: url('./assets/fonts/ComicNeue-Bold.ttf');
+  font-weight: 700;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Comic Neue';
+  src: url('./assets/fonts/ComicNeue-BoldItalic.ttf');
+  font-weight: 700;
+  font-style: italic;
+}
+
 /* ---------- themes ---------- */
 :root,
 [data-theme='dark'] {
@@ -1406,4 +1443,159 @@ kbd {
 }
 .menu-item.disabled {
   opacity: 0.55;
+}
+
+/* Quality check in the export dialog */
+.qa {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.qa-head,
+.qa-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.qa-head {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.qa-kind,
+.qa-list button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 2px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.qa-kind span:nth-child(2) {
+  flex: 1;
+}
+.qa-kind .turned {
+  transform: rotate(90deg);
+}
+.qa-list {
+  padding-left: 20px;
+}
+.qa-list button {
+  font-size: 0.9em;
+}
+.qa-kind:hover,
+.qa-list button:hover {
+  background: var(--hover, rgba(128, 128, 128, 0.15));
+}
+.cast-row {
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.story ol {
+  margin: 6px 0;
+  padding-left: 28px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* ---------- API keys ---------- */
+.key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.key-row.active {
+  border-color: var(--accent);
+}
+.key-row.broken .key-name {
+  text-decoration: line-through;
+}
+.key-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 240px;
+  min-width: 0;
+  cursor: pointer;
+}
+.key-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.key-name {
+  width: 130px;
+  padding: 1px 4px;
+  margin-left: -5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.key-name:hover,
+.key-name:focus {
+  border-color: var(--border);
+  text-decoration: none;
+}
+.key-use {
+  font-size: 11px;
+  color: var(--accent);
+}
+.key-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.key-state.good {
+  color: var(--ok);
+}
+.key-state.warn {
+  color: var(--warn);
+}
+.key-state.bad {
+  color: var(--danger);
+}
+.key-bar {
+  height: 4px;
+  max-width: 220px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.key-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.btn.ai-status.trouble {
+  color: var(--danger);
+  border-color: var(--danger);
 }

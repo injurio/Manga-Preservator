@@ -37,7 +37,7 @@ export function DetectMenu() {
     return () => {
       live = false
     }
-  }, [open, translate, settings.autoClean, settings.autoOcr])
+  }, [open, translate, settings.autoClean, settings.autoOcr, settings.aiRead, project.detectSfx, project.bubblesOnly])
 
   useEffect(() => {
     if (!open) return
@@ -81,11 +81,13 @@ export function DetectMenu() {
           <label className={`menu-item ${project.bubblesOnly ? 'disabled' : ''}`}>
             <input type="checkbox" disabled={!!project.bubblesOnly} checked={!!project.detectSfx && !project.bubblesOnly} onChange={(e) => void setOpt({ detectSfx: e.target.checked })} />
             <span>
-              <b>Find sound effects (experimental)</b>
+              <b>Find sound effects</b>
               <small>
                 {project.bubblesOnly
                   ? 'Off while "Speech bubbles only" is on.'
-                  : 'Adds SFX boxes for big lettering on the artwork. Check them: titles and logos can be picked up too. Apply never erases SFX; clean them yourself if you letter over them.'}
+                  : settings.sfxMode === 'subtitle'
+                    ? 'Reads them and adds a small English subtitle; the original art is kept.'
+                    : 'Reads them and letters English in the same place, slope and colours. "Erase the original lettering" removes the Japanese.'}
               </small>
             </span>
           </label>
@@ -94,6 +96,21 @@ export function DetectMenu() {
             <input type="checkbox" checked={settings.autoOcr} onChange={(e) => updateSettings({ autoOcr: e.target.checked })} />
             <span>
               <b>Read the Japanese (OCR)</b>
+            </span>
+          </label>
+          <label className={`menu-item ${!project.detectSfx || project.bubblesOnly ? 'disabled' : ''}`}>
+            <input
+              type="checkbox"
+              disabled={!project.detectSfx || !!project.bubblesOnly}
+              checked={settings.aiRead !== false}
+              onChange={(e) => updateSettings({ aiRead: e.target.checked })}
+            />
+            <span>
+              <b>AI reads the page</b>
+              <small>
+                Claude or Flash AI looks at each detected page once: reads sound effects, finds missed text, fixes misread Japanese, skips logos. Uses
+                credits. Off: sound effects are read offline, less reliably.
+              </small>
             </span>
           </label>
           <label className="menu-item">

@@ -1,10 +1,13 @@
 import type { Block, ModelId, Rect } from '../../../shared/types'
 import { get, set, toast } from '../store'
 import { engine, preparePage } from './engine'
-import { detectText, ocrTensor, overlapFraction, padRect, type DetectedRegion } from './detect'
+import { detectText, findPlate, ocrTensor, overlapFraction, padRect, type DetectedRegion } from './detect'
 import { inpaintMask, textMaskFor } from './inpaint'
 import { commitBlocks, commitClean, flush, newBlockId, openPage, setProject } from './session'
-import { pagePixels, styleForText } from './lettering'
+import { clampRect, pagePixels, styleForText } from './lettering'
+import { finishBoxes, sfxMaskOf, sfxReplaced, type PageScan } from './readpage'
+import { eraseMask, lightLetters } from './sfxauto'
+import { roomForEnglish, sizePage } from './sizing'
 
 /** Text masks of pages detected this session, so cleaning doesn't need to re-run the detector. */
 const masks = new Map<string, HTMLCanvasElement>()
@@ -38,11 +41,14 @@ export function cancelJob(): void {
   if (job) set({ job: { ...job, cancelled: true, label: 'Stopping…' } })
 }
 
-function regionToBlock(r: DetectedRegion, img: ImageData | null): Block {
+function regionToBlock(r: DetectedRegion, img: ImageData | null, all: DetectedRegion[] = []): Block {
+  // Outside a bubble, vertical Japanese leaves a column too narrow for English: make room beside it.
+  const loose = img && !r.inBubble && !r.plate && !r.sfx
+  const box = loose ? roomForEnglish(img, r.text, all.filter((o) => o !== r).map((o) => o.box)) : r.box
   return {
     id: newBlockId(),
     kind: r.sfx ? 'sfx' : r.inBubble ? 'bubble' : 'caption',
-    ...r.box,
+    ...box,
     textRect: r.text,
     bubble: r.sfx ? null : r.shape,
     source: '',
@@ -73,6 +79,8 @@ async function markDetected(pageId: string): Promise<void> {
 function newRegions(regions: DetectedRegion[], existing: Block[]): DetectedRegion[] {
   return regions.filter((r) => !existing.some((b) => overlapFraction(r.text, b.textRect ?? b) > 0.5))
 }
+
+const layoutInstalled = async (): Promise<boolean> => !!(await window.api.modelStatus()).find((m) => m.id === 'layout')?.installed
 
 async function readText(source: CanvasImageSource, r: Rect, w: number, h: number): Promise<string> {
   return window.api.ocr(ocrTensor(source, padRect(r, 4, w, h)))
@@ -107,7 +115,7 @@ export function detectCurrentPage(): Promise<void> {
     if (!(await ensureModels(needs))) return
 
     startJob('Finding text…', 1)
-    const res = await detectText(engine.base, project.readingDirection ?? 'rtl', { sfx: wantSfx() })
+    const res = await detectText(engine.base, project.readingDirection ?? 'rtl', { sfx: wantSfx(), layout: await layoutInstalled() })
     masks.set(pageId, res.mask)
     if (get().pageId !== pageId) return
     void markDetected(pageId)
@@ -120,19 +128,36 @@ export function detectCurrentPage(): Promise<void> {
       return
     }
     const img = pagePixels()
-    const added = fresh.map((r) => regionToBlock(r, img))
-    commitBlocks([...get().blocks, ...added])
+    const existing = get().blocks
+    const firstPass = fresh.map((r) => regionToBlock(r, img, res.regions))
+    commitBlocks([...existing, ...firstPass])
+    if (settings.autoOcr) await ocrBlocks(firstPass.filter((b) => b.kind !== 'sfx').map((b) => b.id), pageId)
+    if (get().pageId !== pageId || jobCancelled()) return
+
+    startJob(wantSfx() ? 'Checking the page for sound effects and misread text…' : 'Sizing the text…', 1)
+    const ids = new Set(firstPass.map((b) => b.id))
+    const before = get().blocks
+    const scan: PageScan = { source: engine.base, img: img!, seg: res.mask }
+    const fin = await finishBoxes(scan, before.filter((b) => ids.has(b.id)), before.filter((b) => !ids.has(b.id)), { sfx: wantSfx(), ocr: settings.autoOcr })
+    if (get().pageId !== pageId) return
+    // Boxes edited or deleted while the page was being read stay as the user left them.
+    const now = get().blocks
+    const untouched = new Set(now.filter((b) => ids.has(b.id) && before.includes(b)).map((b) => b.id))
+    const done = new Map(fin.blocks.map((b) => [b.id, b]))
+    commitBlocks([
+      ...now.filter((b) => !untouched.has(b.id) || done.has(b.id)).map((b) => (untouched.has(b.id) ? done.get(b.id)! : b)),
+      ...fin.blocks.filter((b) => !ids.has(b.id))
+    ])
+    if (fin.error) toast(`${fin.error} Sound effects were read offline instead.`, { kind: 'error', ms: 8000 })
+    const added = get().blocks.filter((b) => done.has(b.id))
     const sfxN = added.filter((b) => b.kind === 'sfx').length
     const textN = added.length - sfxN
     toast(
-      `Found ${textN} ${get().project?.bubblesOnly ? 'speech bubble' : 'text area'}${textN === 1 ? '' : 's'}${sfxN ? ` and ${sfxN} possible sound effect${sfxN === 1 ? '' : 's'} (check them)` : ''}${skipped ? ` (skipped ${skipped} outside bubbles)` : ''}`,
+      `Found ${textN} ${get().project?.bubblesOnly ? 'speech bubble' : 'text area'}${textN === 1 ? '' : 's'}${sfxN ? ` and ${sfxN} sound effect${sfxN === 1 ? '' : 's'}` : ''}${skipped ? ` (skipped ${skipped} outside bubbles)` : ''}${fin.dropped ? `. Left out ${fin.dropped} sign${fin.dropped === 1 ? '' : 's'} or drawing${fin.dropped === 1 ? '' : 's'}` : ''}`,
       { kind: 'success' }
     )
-
-    if (settings.autoOcr) await ocrBlocks(added.map((b) => b.id), pageId)
-    // Sound effects are left for the user: many are kept as art with a subtitle.
-    const toClean = added.filter((b) => b.kind !== 'sfx')
-    if (settings.autoClean && get().pageId === pageId && toClean.length) await cleanBlocks(toClean.map((b) => b.id), {})
+    const toClean = added.filter(erasable)
+    if (settings.autoClean && toClean.length) await cleanBlocks(toClean.map((b) => b.id), {})
   })
 }
 
@@ -174,6 +199,9 @@ async function maskFor(pageId: string): Promise<HTMLCanvasElement | null> {
   return res.mask
 }
 
+/** Boxes whose original lettering automatic cleaning may erase: an effect only once there is English to replace it. */
+const erasable = (b: Block): boolean => b.kind !== 'sfx' || sfxReplaced(b)
+
 const inpaintInstalled = async (): Promise<boolean> =>
   !!(await window.api.modelStatus()).find((m) => m.id === 'inpaint')?.installed
 
@@ -183,16 +211,41 @@ const inpaintInstalled = async (): Promise<boolean> =>
  */
 async function cleanBlocks(ids: string[], opts: { force?: boolean; ai?: boolean; quiet?: boolean }): Promise<void> {
   const pageId = get().pageId
-  const mask = pageId ? masks.get(pageId) : undefined
-  if (!mask || !pageId) return
+  const detected = pageId ? masks.get(pageId) : undefined
+  if (!detected || !pageId) return
   let flat = 0
   const busy: Block[] = []
   const blocks = get().blocks
+  let mask = detected
+  const img = pagePixels()
+  const chosen = blocks.filter((b) => ids.includes(b.id))
+  const effects = chosen.filter((b) => b.kind === 'sfx')
+  const plates = img ? chosen.filter((b) => b.kind !== 'sfx' && !b.bubble && b.textRect && findPlate(img, b.textRect)) : []
+  if (img && effects.length) {
+    // The detector's mask only partly covers hand-drawn letters: add their own shapes.
+    mask = document.createElement('canvas')
+    mask.width = detected.width
+    mask.height = detected.height
+    const ctx = mask.getContext('2d', { willReadFrequently: true })!
+    ctx.drawImage(detected, 0, 0)
+    for (const b of effects) {
+      const m = sfxMaskOf(img, b, detected)
+      const part = ctx.getImageData(m.rect.x, m.rect.y, m.rect.w, m.rect.h)
+      eraseMask(m).forEach((on, i) => on && (part.data[i * 4 + 3] = 255))
+      ctx.putImageData(part, m.rect.x, m.rect.y)
+    }
+  }
   for (const id of ids) {
     const b = blocks.find((x) => x.id === id)
     if (!b) continue
     if (opts.ai) {
       busy.push(b)
+      continue
+    }
+    if (img && plates.includes(b)) {
+      const r = clampRect(padRect(b.textRect!, 2, img.width, img.height), img.width, img.height)
+      commitClean(engine.growOver(r, lightLetters(img, r)))
+      flat++
       continue
     }
     const res = engine.paintTextMask(mask, b.textRect ?? b, { force: opts.force })
@@ -327,6 +380,7 @@ async function detectAllWork(opts: { auto?: boolean; quiet?: boolean } = {}): Pr
     startJob(`Detecting text on ${todo.length} page(s)…`, todo.length)
     let total = 0
     let current = false
+    let warned = false
     for (let i = 0; i < todo.length; i++) {
       if (jobCancelled()) break
       const pid = todo[i]
@@ -343,15 +397,27 @@ async function detectAllWork(opts: { auto?: boolean; quiet?: boolean } = {}): Pr
       c.getContext('2d')!.drawImage(prep.image, 0, 0)
       prep.image.close()
       prep.clean?.close()
-      const res = await detectText(c, dir, { sfx: wantSfx() })
+      const res = await detectText(c, dir, { sfx: wantSfx(), layout: await layoutInstalled() })
       masks.set(pid, res.mask)
       const img = c.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, c.width, c.height)
-      const blocks = keepWanted(res.regions).map((r) => regionToBlock(r, img))
+      let blocks = keepWanted(res.regions).map((r) => regionToBlock(r, img, res.regions))
       if (settings.autoOcr) {
         for (let j = 0; j < blocks.length; j++) {
           if (jobCancelled()) break
+          if (blocks[j].kind === 'sfx') continue
           stepJob(i, `Page ${project.pages.findIndex((p) => p.id === pid) + 1}: reading box ${j + 1}/${blocks.length}…`)
           blocks[j].source = await readText(c, blocks[j].textRect!, c.width, c.height)
+        }
+      }
+      // Stopped half way: leave the page for the next run rather than saving half-read boxes.
+      if (jobCancelled()) break
+      if (blocks.length || wantSfx()) {
+        if (wantSfx()) stepJob(i, `Page ${project.pages.findIndex((p) => p.id === pid) + 1}: sound effects and misread text…`)
+        const fin = await finishBoxes({ source: c, img, seg: res.mask }, blocks, [], { sfx: wantSfx(), ocr: settings.autoOcr })
+        blocks = fin.blocks
+        if (fin.error && !warned) {
+          warned = true
+          toast(`${fin.error} Sound effects are read offline instead.`, { kind: 'error', ms: 8000 })
         }
       }
       if (blocks.length) {
@@ -401,7 +467,7 @@ async function cleanAllWork(): Promise<{ pages: number }> {
     startJob(`Cleaning page ${num} (${i + 1} of ${todo.length})…`, todo.length)
     stepJob(i)
     await cleanBlocks(
-      get().blocks.filter((b) => b.kind !== 'sfx').map((b) => b.id),
+      get().blocks.filter(erasable).map((b) => b.id),
       { quiet: true }
     )
     await flush()
@@ -454,6 +520,13 @@ export async function applyToAllPages(o: ApplyOptions): Promise<void> {
       action: { label: 'Review', run: () => set({ reviewing: true }) }
     })
   })
+}
+
+/** Work the text sizes on this page out again from the original lettering (undoes sizes set by hand). */
+export function resizePageText(): void {
+  const blocks = get().blocks
+  if (!engine.ready || !blocks.length) return
+  commitBlocks(sizePage(blocks.map((b) => (b.kind === 'sfx' ? b : { ...b, style: { ...b.style, autoSize: true, autoFit: true } })), engine.width))
 }
 
 /** Refresh the page shown if a batch wrote to it from outside the editor. */

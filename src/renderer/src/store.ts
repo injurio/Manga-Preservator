@@ -35,6 +35,12 @@ export interface Settings {
   autoRedraw: boolean
   /** New boxes take the colours of the original lettering (white on dark plates, coloured text). Missing means on. */
   matchColors?: boolean
+  /** Let Claude or Flash AI look at the page after detecting: reads SFX, fixes OCR, finds missed text. Missing means on. */
+  aiRead?: boolean
+  /** Go on with another saved key of the same service when the one in use runs out. */
+  autoSwitchKeys?: boolean
+  /** Sound effects: letter English over them (default), or keep the art and add a subtitle. */
+  sfxMode?: 'replace' | 'subtitle'
   /** The Missed text tool also erases the lettering it marks. Missing means on. */
   markErase?: boolean
 }
