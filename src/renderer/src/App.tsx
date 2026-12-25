@@ -58,6 +58,15 @@ export function App() {
         toast(`MangaPreservator ${u.version} is out.`, { ms: 15000, action: { label: 'Download page', run: () => void window.api.openReleasePage() } })
       }
     })
+    // First start after installing over an older version.
+    void Promise.all([window.api.upgradedFrom(), window.api.appVersion()]).then(([from, now]) => {
+      if (from)
+        toast(`Updated to MangaPreservator ${now} (from ${from}). Old caches were cleared; your projects and settings are untouched.`, {
+          kind: 'success',
+          ms: 12000,
+          action: { label: "What's new", run: () => void window.api.openReleasePage() }
+        })
+    })
     const autoCheck = setTimeout(() => {
       if (useStore.getState().settings.autoUpdate !== false) void window.api.checkForUpdate()
     }, 15000)

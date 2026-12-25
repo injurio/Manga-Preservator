@@ -22,6 +22,7 @@ import * as ai from './ai'
 import * as pageOps from './pages'
 import { setSecret } from './secrets'
 import { addToMemory } from './tm'
+import { cleanAfterUpgrade } from './upgrade'
 import { attachUpdater, checkForUpdate, installUpdate, openReleasePage, updateState } from './updater'
 import { findTerms, listFlashModels, setClaudeModel, setFlashModel, testProvider, translatePage, translatorStatus } from './translate'
 
@@ -250,6 +251,12 @@ function registerIpc(): void {
   h('pages:writeThumb', (id: string, pageId: string, jpg: Uint8Array) => pageOps.writeThumb(id, pageId, jpg))
 
   h('app:version', () => app.getVersion())
+  // The version this one replaced, once per upgrade (null otherwise).
+  h('app:upgradedFrom', () => {
+    const v = upgradedFrom
+    upgradedFrom = null
+    return v
+  })
   h('update:state', () => updateState())
   h('update:check', () => checkForUpdate())
   h('update:openPage', () => openReleasePage())
@@ -315,8 +322,11 @@ function createWindow(): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+let upgradedFrom: string | null = null
+
 app.whenReady().then(async () => {
   await fs.mkdir(projectsRoot(), { recursive: true })
+  upgradedFrom = await cleanAfterUpgrade().catch(() => null)
   protocol.handle('mp', async (req) => {
     try {
       const url = new URL(req.url)

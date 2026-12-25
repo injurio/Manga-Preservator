@@ -97,6 +97,7 @@ const api = {
   flushDone: () => invoke<void>('app:flushDone'),
 
   appVersion: () => invoke<string>('app:version'),
+  upgradedFrom: () => invoke<string | null>('app:upgradedFrom'),
   updateState: () => invoke<UpdateState>('update:state'),
   checkForUpdate: () => invoke<UpdateState>('update:check'),
   openReleasePage: () => invoke<void>('update:openPage'),
